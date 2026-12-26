@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Transports">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Transports Grenoble</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{--nuit:#14233b;--carte:#21375a;--craie:#fff;--jaune:#ffcb05}
+*{box-sizing:border-box;margin:0}
+body{font:16px/1.4 "Avenir Next",system-ui,sans-serif;background:var(--nuit);color:var(--craie)}
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;font-weight:700;font-variant-numeric:tabular-nums}
+#map{flex:1;min-height:0}
+#panel{max-height:45%;overflow:auto;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px)}
+button,input{font:inherit;border:0;border-radius:8px;padding:9px 12px}
+button{background:var(--carte);color:var(--craie);font-weight:600}
+button.go{background:var(--jaune);color:var(--nuit)}
+button:disabled{opacity:.4}
+.ligne{border-left:8px solid;padding:4px 0 4px 10px;margin-bottom:14px}
+.rang{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.nom{width:100%;font-weight:700}
+.large{width:100%}
+</style>
+</head>
+<body>
+<div id="app">
+<header><span id="argent"></span><span id="heure"></span><button id="vitesse"></button></header>
+<div id="map"></div>
+<div id="panel"></div>
+</div>
+<script>
+const CLE='transport-grenoble-v1',PRIX=100000,VIT=20/3.6,
+COULEURS=['#e6332a','#0a84ff','#30d158','#ffcb05','#bf5af2','#ff9f0a'];
+let S={argent:500000,temps:25200,rythme:10,lignes:[],suivant:1};
+try{Object.assign(S,JSON.parse(localStorage.getItem(CLE)))}catch(e){}
+const sauver=()=>{try{localStorage.setItem(CLE,JSON.stringify(S))}catch(e){}};
+let edition=null,ouvert=false,bus=[];
+const $=id=>document.getElementById(id),euros=n=>n.toLocaleString('fr-FR')+' €';
+
+const map=L.map('map',{zoomControl:false}).setView([45.1885,5.7245],14);
+L.tileLayer('https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/jpeg&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
+{maxZoom:19,attribution:'© IGN'}).addTo(map);
+const dessin=L.layerGroup().addTo(map),vehicules=L.layerGroup().addTo(map);
+
+function el(tag,props,parent){const e=Object.assign(document.createElement(tag),props);parent&&parent.appendChild(e);return e}
+const bouton=(texte,parent,action,cls='')=>el('button',{textContent:texte,onclick:action,className:cls},parent);
+
+function tracer(){
+  dessin.clearLayers();vehicules.clearLayers();bus=[];
+  for(const l of S.lignes){
+    L.polyline(l.arrets,{color:l.couleur,weight:6}).addTo(dessin);
+    for(const a of l.arrets)L.circleMarker(a,{radius:6,color:l.couleur,weight:3,fillColor:'#fff',fillOpacity:1,interactive:false}).addTo(dessin);
+    if(l.arrets.length<2)continue;
+    for(let i=0;i<l.bus;i++){
+      const m=L.marker(l.arrets[0],{interactive:false,icon:L.divIcon({className:'',iconSize:[26,26],
+        html:`<div style="width:26px;height:26px;border-radius:7px;background:${l.couleur};border:2px solid #fff;text-align:center;line-height:22px">🚌</div>`})});
+      bus.push({l,i,m});
+    }
+  }
+}
+
+function panneau(){
+  const p=$('panel');p.innerHTML='';
+  if(edition){
+    el('div',{textContent:`Touche la carte pour poser les arrêts de ${edition.nom} (${edition.arrets.length} posés, 2 minimum).`},p);
+    const r=el('div',{className:'rang'},p);
+    bouton('Retirer le dernier arrêt',r,()=>{edition.arrets.pop();maj()});
+    bouton('Terminer la ligne',r,()=>{
+      if(edition.arrets.length<2){S.argent+=edition.bus*PRIX;S.lignes=S.lignes.filter(x=>x!==edition)}
+      edition=null;ouvert=true;map.doubleClickZoom.enable();maj()},'go');
+    return;
+  }
+  bouton(ouvert?'Fermer':`Mes lignes (${S.lignes.length})`,p,()=>{ouvert=!ouvert;maj()},'large');
+  if(!ouvert)return;
+  const liste=el('div',{},p);
+  for(const l of S.lignes){
+    const c=el('div',{className:'ligne'},liste);c.style.borderColor=l.couleur;
+    el('input',{className:'nom',value:l.nom,maxLength:40,onchange:e=>{l.nom=e.target.value.trim()||l.nom;sauver()}},c);
+    const h=el('div',{className:'rang'},c);
+    el('span',{textContent:'Service de'},h);
+    el('input',{type:'time',value:l.debut,onchange:e=>{l.debut=e.target.value||l.debut;sauver()}},h);
+    el('span',{textContent:'à'},h);
+    el('input',{type:'time',value:l.fin,onchange:e=>{l.fin=e.target.value||l.fin;sauver()}},h);
+    const r=el('div',{className:'rang'},c);
+    el('span',{textContent:`${l.bus} bus`},r);
+    bouton(`Acheter un bus (${euros(PRIX)})`,r,()=>{S.argent-=PRIX;l.bus++;maj()},'go').disabled=S.argent<PRIX;
+    bouton('Voir',r,()=>{ouvert=false;maj();map.fitBounds(l.arrets,{padding:[30,30]})});
+    bouton('Modifier le tracé',r,()=>editer(l));
+    bouton('Supprimer',r,()=>{
+      if(!confirm(`Supprimer ${l.nom} ? Ses bus seront revendus à moitié prix.`))return;
+      S.argent+=l.bus*PRIX/2;S.lignes=S.lignes.filter(x=>x!==l);maj()});
+  }
+  bouton('Créer une ligne de bus',liste,()=>{
+    const n=S.suivant++,l={nom:'Ligne '+n,couleur:COULEURS[(n-1)%6],debut:'06:00',fin:'22:00',arrets:[],bus:0,parcours:0};
+    S.lignes.push(l);editer(l)},'go large');
+}
+
+function editer(l){edition=l;map.doubleClickZoom.disable();maj()}
+function maj(){sauver();tracer();panneau();horloge();map.invalidateSize();placer()}
+map.on('click',e=>{if(edition){edition.arrets.push([e.latlng.lat,e.latlng.lng]);maj()}});
+
+const minutes=t=>+t.slice(0,2)*60+ +t.slice(3);
+function enService(l){
+  const m=Math.floor(S.temps/60)%1440,a=minutes(l.debut),b=minutes(l.fin);
+  return a<=b?m>=a&&m<b:m>=a||m<b;
+}
+function placer(){
+  for(const {l,i,m} of bus){
+    if(!enService(l)||l===edition){m.remove();continue}
+    const seg=l.arrets.slice(1).map((a,k)=>map.distance(l.arrets[k],a)),long=seg.reduce((x,y)=>x+y,0);
+    if(!long)continue;
+    let d=(l.parcours+i*2*long/l.bus)%(2*long);if(d>long)d=2*long-d;
+    let k=0;while(k<seg.length-1&&d>seg[k])d-=seg[k++];
+    const a=l.arrets[k],b=l.arrets[k+1],f=seg[k]?Math.min(1,d/seg[k]):0;
+    m.setLatLng([a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f]).addTo(vehicules);
+  }
+}
+function horloge(){
+  const m=Math.floor(S.temps/60),j=Math.floor(m/1440)+1;
+  $('argent').textContent=euros(S.argent);
+  $('heure').textContent=`Jour ${j}, ${String(Math.floor(m/60)%24).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+  $('vitesse').textContent={0:'⏸ Pause',10:'▶ ×1',60:'⏩ ×6'}[S.rythme];
+}
+$('vitesse').onclick=()=>{S.rythme={0:10,10:60,60:0}[S.rythme];sauver();horloge()};
+
+let avant=performance.now(),compteur=0;
+setInterval(()=>{
+  const maintenant=performance.now(),dt=Math.min(1,(maintenant-avant)/1000)*S.rythme;avant=maintenant;
+  S.temps+=dt;
+  for(const l of S.lignes)if(enService(l))l.parcours+=VIT*dt;
+  horloge();placer();
+  if(++compteur%50===0)sauver();
+},100);
+document.addEventListener('visibilitychange',sauver);
+maj();
+</script>
+</body>
+</html>
