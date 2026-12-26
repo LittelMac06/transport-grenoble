@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Transports">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<title>Transports Grenoble</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#101a2e}
+body{font:15px/1.4 "Avenir Next",system-ui,sans-serif;color:#fff}
+#map{position:fixed;top:0;left:0;width:100%;height:100vh;height:100lvh}
+.verre{position:fixed;z-index:1000;background:rgba(16,26,46,.9);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-radius:18px;box-shadow:0 6px 24px #0006}
+#haut{top:calc(env(safe-area-inset-top) + 8px);left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;padding:8px 8px 8px 14px;font-weight:700;font-variant-numeric:tabular-nums}
+#fond,#msg{top:calc(env(safe-area-inset-top) + 72px);right:10px}
+#msg{right:auto;left:10px;padding:10px 14px;max-width:65%}
+.leaflet-top{top:calc(env(safe-area-inset-top) + 122px)}
+#bas{left:8px;right:8px;bottom:calc(env(safe-area-inset-bottom) + 8px);padding:8px}
+#feuille{max-height:40vh;overflow:auto}
+nav,.rang{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.rang{margin-top:6px}
+nav button{flex:1}
+button,input,select{font:600 16px "Avenir Next",system-ui,sans-serif;border:0;border-radius:11px;padding:9px 11px;background:#ffffff1c;color:#fff}
+option{color:#000}
+.or{background:#ffcb05;color:#101a2e}
+.carte{background:#ffffff12;border-left:6px solid #ffcb05;border-radius:12px;padding:10px;margin-bottom:8px}
+.large{width:100%}
+.leaflet-popup-content{white-space:pre-line}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="haut" class="verre"><span id="argent"></span><span id="heure"></span><button id="vitesse"></button></div>
+<button id="fond" class="verre"></button>
+<div id="msg" class="verre" hidden></div>
+<div id="bas" class="verre"><div id="feuille"></div><nav id="onglets"></nav></div>
+<script>
+const CLE='transport-grenoble-v1',TARIF=5,VIT=20/3.6,
+MODELES={midi:{nom:'Midibus',prix:30000,places:40},std:{nom:'Bus standard',prix:50000,places:80},art:{nom:'Bus articulé',prix:90000,places:130}},
+COULEURS=['#e6332a','#0a84ff','#30d158','#ff9f0a','#bf5af2','#00b8c4'];
+let S={argent:500000,temps:25200,vit:1,lignes:[],flotte:[],suivant:1,plan:false,voyageurs:0,recettes:0};
+try{Object.assign(S,JSON.parse(localStorage.getItem(CLE)))}catch(e){}
+for(const l of S.lignes){
+  l.id??=S.suivant++;l.att??=l.arrets.map(()=>0);l.seg??=[];
+  for(let i=0;i<(l.bus||0);i++)S.flotte.push({id:S.suivant++,type:'std',ligne:l.id,d:i*900,n:0});
+  delete l.bus;
+}
+const sauver=()=>{try{localStorage.setItem(CLE,JSON.stringify(S))}catch(e){}};
+const $=id=>document.getElementById(id),euros=n=>Math.round(n).toLocaleString('fr-FR')+' €';
+let edition=null,onglet=null,occupe=false,minuterie;
+const traces=new Map(),marqueurs=new Map();
+
+const map=L.map('map',{zoomControl:false,attributionControl:false,zoomSnap:0,preferCanvas:true}).setView([45.1885,5.7245],14);
+L.control.attribution({position:'topright',prefix:false}).addTo(map);
+const tuile=(couche,format)=>L.tileLayer(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${couche}&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/${format}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`,{maxNativeZoom:19,maxZoom:20,keepBuffer:6,updateWhenIdle:false,attribution:'© IGN'});
+const SAT=tuile('ORTHOIMAGERY.ORTHOPHOTOS','jpeg'),PLAN=tuile('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2','png');
+const dessin=L.layerGroup().addTo(map),vehicules=L.layerGroup().addTo(map);
+function fond(){map.removeLayer(S.plan?SAT:PLAN);(S.plan?PLAN:SAT).addTo(map);$('fond').textContent=S.plan?'Satellite':'Plan'}
+$('fond').onclick=()=>{S.plan=!S.plan;fond();sauver()};
+
+function message(t,ms){const e=$('msg');e.textContent=t;e.hidden=!t;clearTimeout(minuterie);if(ms)minuterie=setTimeout(()=>e.hidden=true,ms)}
+async function route(a,b){
+  const r=await fetch(`https://data.geopf.fr/navigation/itineraire?resource=bdtopo-osrm&profile=car&optimization=fastest&geometryFormat=geojson&start=${a[1]},${a[0]}&end=${b[1]},${b[0]}`);
+  if(!r.ok)throw 0;
+  return (await r.json()).geometry.coordinates.map(c=>[c[1],c[0]]);
+}
+async function completer(){
+  for(const l of S.lignes)while(l.seg.length<l.arrets.length-1){
+    const k=l.seg.length;
+    try{const g=await route(l.arrets[k],l.arrets[k+1]);if(!k)l.arrets[0]=g[0];l.seg.push(g);l.arrets[k+1]=g.at(-1)}
+    catch(e){message('Trajet non calculé. Relance le jeu avec internet.',5000);return}
+    maj();
+  }
+}
+
+const prete=l=>l.arrets.length>1&&l.seg.length===l.arrets.length-1;
+const minutes=t=>+t.slice(0,2)*60+ +t.slice(3);
+function roule(l){
+  if(!l||l===edition||!prete(l))return false;
+  const m=Math.floor(S.temps/60)%1440,a=minutes(l.debut),b=minutes(l.fin);
+  return a<=b?m>=a&&m<b:m>=a||m<b;
+}
+function trace(l){
+  let t=traces.get(l.id);if(t)return t;
+  const pts=[],cum=[],arr=[0];let tot=0;
+  for(const s of l.seg){for(const p of s){if(pts.length)tot+=map.distance(pts.at(-1),p);pts.push(p);cum.push(tot)}arr.push(tot)}
+  traces.set(l.id,t={pts,cum,arr,long:tot});return t;
+}
+function point(t,d){
+  const x=d>t.long?2*t.long-d:d;let k=0;
+  while(k<t.pts.length-2&&t.cum[k+1]<x)k++;
+  const a=t.pts[k],b=t.pts[k+1],f=Math.max(0,Math.min(1,(x-t.cum[k])/(t.cum[k+1]-t.cum[k]||1)));
+  return [a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f];
+}
+// Place un nouveau bus dans le plus grand intervalle, sans bouger les autres
+function libre(l){
+  const tour=2*trace(l).long,d=S.flotte.filter(b=>b.ligne===l.id).map(b=>b.d).sort((a,b)=>a-b);
+  let choix=0,max=-1;
+  d.forEach((x,i)=>{const e=(i+1<d.length?d[i+1]:d[0]+tour)-x;if(e>max){max=e;choix=(x+e/2)%(tour||1)}});
+  return choix;
+}
+function simuler(dt){
+  S.temps+=dt;
+  for(const l of S.lignes)if(roule(l))l.att=l.att.map(n=>Math.min(60,n+dt/45));
+  for(const b of S.flotte){
+    const l=S.lignes.find(x=>x.id===b.ligne);if(!roule(l))continue;
+    const t=trace(l),tour=2*t.long;if(tour<1)continue;
+    let a=b.d%tour,z=a+VIT*dt;if(z>=tour){z-=tour;a-=tour}
+    t.arr.forEach((p,i)=>{
+      if(!((a<p&&p<=z)||(a<tour-p&&tour-p<=z)))return;
+      const bout=i===0||i===t.arr.length-1;
+      b.n-=bout?b.n:Math.round(b.n*.3);
+      const monte=Math.min(Math.floor(l.att[i]),MODELES[b.type].places-b.n);
+      l.att[i]-=monte;b.n+=monte;
+      S.argent+=monte*TARIF;S.recettes+=monte*TARIF;S.voyageurs+=monte;
+    });
+    b.d=z;
+  }
+}
+
+function el(tag,props,parent){const e=Object.assign(document.createElement(tag),props);parent&&parent.appendChild(e);return e}
+const bouton=(texte,parent,action,cls='')=>el('button',{textContent:texte,onclick:action,className:cls},parent);
+const infobulle=f=>()=>el('div',{textContent:f()});
+const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 30 30" width="30" height="30"><rect x="2" y="2" width="26" height="26" rx="8" fill="${c}" stroke="#fff" stroke-width="2"/><rect x="8" y="6" width="14" height="16" rx="3" fill="#fff"/><path d="M10 9h10v6H10z" fill="${c}"/><circle cx="11.5" cy="18.5" r="1.5" fill="${c}"/><circle cx="18.5" cy="18.5" r="1.5" fill="${c}"/><path d="M11 22v3M19 22v3" stroke="#fff" stroke-width="3"/></svg>`});
+
+function tracer(){
+  dessin.clearLayers();vehicules.clearLayers();marqueurs.clear();
+  for(const l of S.lignes){
+    const pts=l.seg.flat();
+    L.polyline(pts,{color:'#fff',weight:9,interactive:false}).addTo(dessin);
+    L.polyline(pts,{color:l.couleur,weight:5,interactive:false}).addTo(dessin);
+    l.arrets.forEach((a,i)=>{
+      const c=L.circleMarker(a,{radius:7,color:l.couleur,weight:3,fillColor:'#fff',fillOpacity:1,interactive:!edition,bubblingMouseEvents:false}).addTo(dessin);
+      if(!edition)c.bindPopup(infobulle(()=>`${l.nom}, arrêt ${i+1}\n${Math.floor(l.att[i])} voyageurs attendent`));
+    });
+  }
+}
+function placer(){
+  for(const b of S.flotte){
+    const l=S.lignes.find(x=>x.id===b.ligne);let m=marqueurs.get(b.id);
+    if(!roule(l)){m&&vehicules.removeLayer(m);continue}
+    const t=trace(l);if(t.long<1)continue;
+    if(!m){
+      m=L.marker(l.arrets[0],{icon:icone(l.couleur),bubblingMouseEvents:false});
+      m.bindPopup(infobulle(()=>`${MODELES[b.type].nom} n°${b.id}\n${l.nom}\n${b.n} / ${MODELES[b.type].places} voyageurs`));
+      marqueurs.set(b.id,m);
+    }
+    m.setLatLng(point(t,b.d%(2*t.long)));
+    if(!vehicules.hasLayer(m))vehicules.addLayer(m);
+  }
+}
+
+function panneau(){
+  const f=$('feuille'),nav=$('onglets');f.innerHTML=nav.innerHTML='';
+  if(edition){
+    el('p',{textContent:`${edition.nom} : touche la carte pour poser les arrêts (${edition.arrets.length} posés).`},f);
+    const r=el('div',{className:'rang'},f);
+    bouton('Retirer le dernier',r,()=>{if(occupe)return;edition.arrets.pop();edition.att.pop();edition.seg.length=Math.max(0,edition.arrets.length-1);maj()});
+    bouton('Terminer la ligne',r,()=>{
+      if(occupe)return;
+      if(edition.arrets.length<2)supprimer(edition);
+      edition=null;onglet='Lignes';map.doubleClickZoom.enable();maj()},'or');
+    return;
+  }
+  for(const nom of ['Lignes','Boutique','Dépôt'])bouton(nom,nav,()=>{onglet=onglet===nom?null:nom;maj()},onglet===nom?'or':'');
+  if(onglet==='Lignes'){
+    for(const l of S.lignes){
+      const c=el('div',{className:'carte'},f);c.style.borderColor=l.couleur;
+      el('input',{className:'large',value:l.nom,maxLength:40,onchange:e=>{l.nom=e.target.value.trim()||l.nom;sauver()}},c);
+      const h=el('div',{className:'rang'},c);
+      for(const [cle,texte] of [['debut','De'],['fin','à']]){
+        el('span',{textContent:texte},h);
+        el('input',{type:'time',value:l[cle],onchange:e=>{l[cle]=e.target.value||l[cle];sauver()}},h);
+      }
+      const r=el('div',{className:'rang'},c);
+      el('span',{textContent:`${S.flotte.filter(b=>b.ligne===l.id).length} bus`},r);
+      bouton('Voir',r,()=>{onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]})});
+      bouton('Tracé',r,()=>editer(l));
+      bouton('Supprimer',r,()=>{if(confirm(`Supprimer ${l.nom} ? Ses bus rentrent au dépôt.`)){supprimer(l);maj()}});
+    }
+    bouton('Créer une ligne de bus',f,()=>{
+      const id=S.suivant++,l={id,nom:'Ligne '+(S.lignes.length+1),couleur:COULEURS[S.lignes.length%6],debut:'06:00',fin:'22:00',arrets:[],att:[],seg:[]};
+      S.lignes.push(l);editer(l)},'or large');
+  }
+  if(onglet==='Boutique')for(const [type,m] of Object.entries(MODELES)){
+    const c=el('div',{className:'carte'},f);
+    el('div',{textContent:`${m.nom}, ${m.places} places`},c);
+    bouton(`Acheter : ${euros(m.prix)}`,el('div',{className:'rang'},c),()=>{
+      if(S.argent<m.prix)return message('Pas assez d’argent.',2500);
+      S.argent-=m.prix;S.flotte.push({id:S.suivant++,type,ligne:null,d:0,n:0});
+      message('Bus livré au dépôt.',2500);maj()},'or');
+  }
+  if(onglet==='Dépôt'){
+    el('p',{textContent:`${S.voyageurs.toLocaleString('fr-FR')} voyageurs transportés, ${euros(S.recettes)} de recettes.`},f);
+    if(!S.flotte.length)el('p',{textContent:'Aucun bus. Passe à la boutique.'},f);
+    for(const b of S.flotte){
+      const c=el('div',{className:'carte'},f);
+      el('div',{textContent:`${MODELES[b.type].nom} n°${b.id}`},c);
+      const r=el('div',{className:'rang'},c),s=el('select',{},r);
+      el('option',{value:'',textContent:'Au dépôt'},s);
+      for(const l of S.lignes)el('option',{value:l.id,textContent:l.nom},s);
+      s.value=b.ligne??'';
+      s.onchange=()=>{const l=S.lignes.find(x=>x.id===+s.value);b.ligne=null;b.n=0;if(l){b.d=libre(l);b.ligne=l.id}maj()};
+      if(b.ligne===null)bouton(`Revendre : ${euros(MODELES[b.type].prix/2)}`,r,()=>{S.argent+=MODELES[b.type].prix/2;S.flotte=S.flotte.filter(x=>x!==b);maj()});
+    }
+  }
+}
+function supprimer(l){
+  for(const b of S.flotte)if(b.ligne===l.id){b.ligne=null;b.n=0}
+  S.lignes=S.lignes.filter(x=>x!==l);
+}
+function editer(l){edition=l;map.closePopup();map.doubleClickZoom.disable();maj()}
+function horloge(){
+  const m=Math.floor(S.temps/60);
+  $('argent').textContent=euros(S.argent);
+  $('heure').textContent=`Jour ${Math.floor(m/1440)+1}, ${String(Math.floor(m/60)%24).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+  $('vitesse').textContent=S.vit?'▶ ×'+S.vit:'❚❚ Pause';
+}
+function maj(){sauver();traces.clear();tracer();panneau();horloge();placer()}
+$('vitesse').onclick=()=>{S.vit=(S.vit+1)%4;sauver();horloge()};
+map.on('click',async e=>{
+  const l=edition;if(!l||occupe)return;
+  const p=[e.latlng.lat,e.latlng.lng];
+  if(!l.arrets.length){l.arrets.push(p);l.att.push(0);return maj()}
+  occupe=true;message('Calcul du trajet…');
+  try{
+    const g=await route(l.arrets.at(-1),p);
+    if(l.arrets.length===1)l.arrets[0]=g[0];
+    l.seg.push(g);l.arrets.push(g.at(-1));l.att.push(0);message('');
+  }catch(x){message('Pas de route trouvée ici, réessaie.',3000)}
+  occupe=false;maj();
+});
+let avant=performance.now(),compteur=0;
+setInterval(()=>{
+  const t=performance.now(),dt=Math.min(1,(t-avant)/1000)*10*S.vit;avant=t;
+  if(dt)simuler(dt);
+  horloge();placer();
+  if(++compteur%50===0)sauver();
+},100);
+document.addEventListener('visibilitychange',sauver);
+fond();maj();completer();
+</script>
+</body>
+</html>
