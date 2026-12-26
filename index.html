@@ -31,6 +31,16 @@ option{color:#000}
 .carte{background:#ffffff12;border-left:6px solid #ffcb05;border-radius:12px;padding:10px;margin-bottom:8px}
 .large{width:100%}
 .leaflet-popup-content{white-space:pre-line}
+html{height:calc(100% + env(safe-area-inset-top))}
+#map{height:calc(100vh + env(safe-area-inset-top))}
+#onglets{position:fixed;z-index:1000;right:10px;top:calc(env(safe-area-inset-top) + 128px);flex-direction:column}
+#onglets button{width:48px;height:48px;flex:none;padding:11px;background:rgba(16,26,46,.92);font-size:22px}
+#onglets button.or{background:#ffcb05}
+#onglets svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#bas:has(#feuille:empty){display:none}
+.carte svg{width:100%;height:64px}
+input[type=number]{width:90px}
+.leaflet-bottom{bottom:env(safe-area-inset-bottom)}
 </style>
 </head>
 <body>
@@ -38,12 +48,13 @@ option{color:#000}
 <div id="haut" class="verre"><span id="argent"></span><span id="heure"></span><button id="vitesse"></button></div>
 <button id="fond" class="verre"></button>
 <div id="msg" class="verre" hidden></div>
-<div id="bas" class="verre"><div id="feuille"></div><nav id="onglets"></nav></div>
+<div id="bas" class="verre"><div id="feuille"></div></div>
+<nav id="onglets"></nav>
 <script>
 const CLE='transport-grenoble-v1',TARIF=5,VIT=20/3.6,
-MODELES={midi:{nom:'Midibus',prix:30000,places:40},std:{nom:'Bus standard',prix:50000,places:80},art:{nom:'Bus articulé',prix:90000,places:130}},
+MODELES={midi:{nom:'Minibus',prix:30000,places:33,long:70},std:{nom:'Bus',prix:50000,places:55,long:100},car:{nom:'Car',prix:70000,places:80,long:112},art:{nom:'Bus articulé',prix:90000,places:100,long:140}},
 COULEURS=['#e6332a','#0a84ff','#30d158','#ff9f0a','#bf5af2','#00b8c4'];
-let S={argent:500000,temps:25200,vit:1,lignes:[],flotte:[],suivant:1,plan:false,voyageurs:0,recettes:0};
+let S={argent:500000,temps:25200,vit:1,lignes:[],flotte:[],suivant:1,plan:false,voyageurs:0,recettes:0,depenses:0,prix:{u:2,h:3,j:6},jour:1,vj:0,rj:0};
 try{Object.assign(S,JSON.parse(localStorage.getItem(CLE)))}catch(e){}
 for(const l of S.lignes){
   l.id??=S.suivant++;l.att??=l.arrets.map(()=>0);l.seg??=[];
@@ -55,9 +66,13 @@ const $=id=>document.getElementById(id),euros=n=>Math.round(n).toLocaleString('f
 let edition=null,onglet=null,occupe=false,minuterie;
 const traces=new Map(),marqueurs=new Map();
 
-const map=L.map('map',{zoomControl:false,attributionControl:false,zoomSnap:0,preferCanvas:true}).setView([45.1885,5.7245],14);
-L.control.attribution({position:'topright',prefix:false}).addTo(map);
-const tuile=(couche,format)=>L.tileLayer(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${couche}&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/${format}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`,{maxNativeZoom:19,maxZoom:20,keepBuffer:6,updateWhenIdle:false,attribution:'© IGN'});
+const base=L.GridLayer.prototype._getTiledPixelBounds;
+L.GridLayer.include({_getTiledPixelBounds(c){const b=base.call(this,c),m=this._map.getSize().multiplyBy(.7);return L.bounds(b.min.subtract(m),b.max.add(m))}});
+const rendu=L.svg({padding:.6});
+const map=L.map('map',{zoomControl:false,attributionControl:false,zoomSnap:0,renderer:rendu,minZoom:14.5}).setView([45.1885,5.7245],15);
+map.on('zoom',()=>rendu._map&&rendu._reset());
+L.control.attribution({position:'bottomleft',prefix:false}).addTo(map);
+const tuile=(couche,format)=>L.tileLayer(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${couche}&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/${format}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`,{maxNativeZoom:19,maxZoom:20,keepBuffer:10,updateInterval:80,updateWhenIdle:false,attribution:'© IGN'});
 const SAT=tuile('ORTHOIMAGERY.ORTHOPHOTOS','jpeg'),PLAN=tuile('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2','png');
 const dessin=L.layerGroup().addTo(map),vehicules=L.layerGroup().addTo(map);
 function fond(){map.removeLayer(S.plan?SAT:PLAN);(S.plan?PLAN:SAT).addTo(map);$('fond').textContent=S.plan?'Satellite':'Plan'}
@@ -104,9 +119,26 @@ function libre(l){
   d.forEach((x,i)=>{const e=(i+1<d.length?d[i+1]:d[0]+tour)-x;if(e>max){max=e;choix=(x+e/2)%(tour||1)}});
   return choix;
 }
+// Plus les tickets sont chers, moins il y a de voyageurs
+const demande=()=>Math.min(1.5,(2.85/Math.max(.1,.6*S.prix.u+.25*S.prix.h+.15*S.prix.j))**2);
+function encaisser(){
+  const x=Math.random(),p=S.prix[x<.6?'u':x<.85?'h':'j'];
+  S.argent+=p;S.recettes+=p;S.rj+=p;S.voyageurs++;S.vj++;
+}
+const svg=c=>`<svg viewBox="0 0 24 24">${c}</svg>`;
+const ICONES={Lignes:svg('<circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="5" r="2.5"/><path d="M7.5 19H15a3.5 3.5 0 000-7H9a3.5 3.5 0 010-7h7.5"/>'),
+Boutique:svg('<path d="M3 4h2l2.5 11h10L20 7H6"/><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/>'),
+'Dépôt':svg('<path d="M3 21V9l9-5 9 5v12M7 21v-8h10v8M7 17h10"/>'),Argent:'€'};
+function dessinBus(m,c){
+  const w=m.long,x=(160-w)/2;let f='';
+  for(let i=x+7;i<x+w-22;i+=17)f+=`<rect x="${i}" y="17" width="13" height="14" rx="2" fill="#bfe3ff"/>`;
+  const roue=p=>`<circle cx="${p}" cy="50" r="8" fill="#111" stroke="#ccc" stroke-width="3"/>`;
+  return `<svg viewBox="0 0 160 62"><rect x="${x}" y="10" width="${w}" height="40" rx="9" fill="${c}"/>${f}<path d="M${x+w-19} 16h13q4 2 4 8v12h-17z" fill="#bfe3ff"/><path d="M${x} 39h${w}" stroke="#fff" stroke-width="3"/>${w>130?`<path d="M80 10v40" stroke="#222" stroke-width="7"/>`:''}${roue(x+17)}${roue(x+w-17)}</svg>`;
+}
 function simuler(dt){
   S.temps+=dt;
-  for(const l of S.lignes)if(roule(l))l.att=l.att.map(n=>Math.min(60,n+dt/45));
+  const j=Math.floor(S.temps/86400)+1;if(j!==S.jour){S.jour=j;S.vj=S.rj=0}
+  for(const l of S.lignes)if(roule(l))l.att=l.att.map(n=>Math.min(60,n+dt/45*demande()));
   for(const b of S.flotte){
     const l=S.lignes.find(x=>x.id===b.ligne);if(!roule(l))continue;
     const t=trace(l),tour=2*t.long;if(tour<1)continue;
@@ -115,9 +147,9 @@ function simuler(dt){
       if(!((a<p&&p<=z)||(a<tour-p&&tour-p<=z)))return;
       const bout=i===0||i===t.arr.length-1;
       b.n-=bout?b.n:Math.round(b.n*.3);
-      const monte=Math.min(Math.floor(l.att[i]),MODELES[b.type].places-b.n);
+      const monte=Math.max(0,Math.min(Math.floor(l.att[i]),MODELES[b.type].places-b.n));
       l.att[i]-=monte;b.n+=monte;
-      S.argent+=monte*TARIF;S.recettes+=monte*TARIF;S.voyageurs+=monte;
+      for(let k=0;k<monte;k++)encaisser();
     });
     b.d=z;
   }
@@ -167,7 +199,7 @@ function panneau(){
       edition=null;onglet='Lignes';map.doubleClickZoom.enable();maj()},'or');
     return;
   }
-  for(const nom of ['Lignes','Boutique','Dépôt'])bouton(nom,nav,()=>{onglet=onglet===nom?null:nom;maj()},onglet===nom?'or':'');
+  for(const nom in ICONES){const b=bouton('',nav,()=>{onglet=onglet===nom?null:nom;maj()},onglet===nom?'or':'');b.innerHTML=ICONES[nom];b.ariaLabel=nom}
   if(onglet==='Lignes'){
     for(const l of S.lignes){
       const c=el('div',{className:'carte'},f);c.style.borderColor=l.couleur;
@@ -187,26 +219,39 @@ function panneau(){
       const id=S.suivant++,l={id,nom:'Ligne '+(S.lignes.length+1),couleur:COULEURS[S.lignes.length%6],debut:'06:00',fin:'22:00',arrets:[],att:[],seg:[]};
       S.lignes.push(l);editer(l)},'or large');
   }
-  if(onglet==='Boutique')for(const [type,m] of Object.entries(MODELES)){
-    const c=el('div',{className:'carte'},f);
-    el('div',{textContent:`${m.nom}, ${m.places} places`},c);
-    bouton(`Acheter : ${euros(m.prix)}`,el('div',{className:'rang'},c),()=>{
-      if(S.argent<m.prix)return message('Pas assez d’argent.',2500);
-      S.argent-=m.prix;S.flotte.push({id:S.suivant++,type,ligne:null,d:0,n:0});
-      message('Bus livré au dépôt.',2500);maj()},'or');
+  if(onglet==='Boutique'){
+    el('p',{textContent:`Dépôt : ${S.flotte.length} / 25 places`},f);
+    Object.entries(MODELES).forEach(([type,m],i)=>{
+      const c=el('div',{className:'carte'},f);c.style.borderColor=COULEURS[i];
+      el('div',{innerHTML:dessinBus(m,COULEURS[i])},c);
+      const r=el('div',{className:'rang'},c);
+      el('b',{textContent:`${m.nom} · ${m.places} places`},r);
+      bouton(euros(m.prix),r,()=>{
+        if(S.flotte.length>=25)return message('Dépôt plein (25 places).',2500);
+        if(S.argent<m.prix)return message('Pas assez d’argent.',2500);
+        S.argent-=m.prix;S.depenses+=m.prix;S.flotte.push({id:S.suivant++,type,ligne:null,d:0,n:0});
+        message(m.nom+' livré au dépôt.',2500);maj()},'or');
+    });
   }
   if(onglet==='Dépôt'){
-    el('p',{textContent:`${S.voyageurs.toLocaleString('fr-FR')} voyageurs transportés, ${euros(S.recettes)} de recettes.`},f);
-    if(!S.flotte.length)el('p',{textContent:'Aucun bus. Passe à la boutique.'},f);
+    el('p',{textContent:`${S.flotte.length} / 25 places occupées`},f);
     for(const b of S.flotte){
-      const c=el('div',{className:'carte'},f);
-      el('div',{textContent:`${MODELES[b.type].nom} n°${b.id}`},c);
-      const r=el('div',{className:'rang'},c),s=el('select',{},r);
-      el('option',{value:'',textContent:'Au dépôt'},s);
-      for(const l of S.lignes)el('option',{value:l.id,textContent:l.nom},s);
-      s.value=b.ligne??'';
-      s.onchange=()=>{const l=S.lignes.find(x=>x.id===+s.value);b.ligne=null;b.n=0;if(l){b.d=libre(l);b.ligne=l.id}maj()};
-      if(b.ligne===null)bouton(`Revendre : ${euros(MODELES[b.type].prix/2)}`,r,()=>{S.argent+=MODELES[b.type].prix/2;S.flotte=S.flotte.filter(x=>x!==b);maj()});
+      const m=MODELES[b.type],c=el('div',{className:'carte'},f);
+      el('b',{textContent:`${m.nom} n°${b.id}`},c);
+      const r=el('div',{className:'rang'},c),sel=el('select',{},r);
+      el('option',{value:'',textContent:'Au dépôt'},sel);
+      for(const l of S.lignes)el('option',{value:l.id,textContent:l.nom},sel);
+      sel.value=b.ligne??'';
+      sel.onchange=()=>{const l=S.lignes.find(x=>x.id===+sel.value);b.ligne=null;b.n=0;if(l){b.d=libre(l);b.ligne=l.id}maj()};
+      if(b.ligne===null)bouton(`Revendre : ${euros(m.prix/2)}`,r,()=>{S.argent+=m.prix/2;S.flotte=S.flotte.filter(x=>x!==b);maj()});
+    }
+  }
+  if(onglet==='Argent'){
+    el('p',{id:'stats',style:'white-space:pre-line'},f);
+    el('b',{textContent:'Prix des tickets (€)'},f);
+    for(const [k,nom] of [['u','À l’unité'],['h','1 heure'],['j','Journée']]){
+      const r=el('div',{className:'rang'},f);el('span',{textContent:nom},r);
+      el('input',{type:'number',inputMode:'decimal',min:0,step:.1,value:S.prix[k],onchange:e=>{S.prix[k]=Math.max(0,+e.target.value||0);sauver()}},r);
     }
   }
 }
@@ -216,17 +261,27 @@ function supprimer(l){
 }
 function editer(l){edition=l;map.closePopup();map.doubleClickZoom.disable();maj()}
 function horloge(){
+  stats();
   const m=Math.floor(S.temps/60);
   $('argent').textContent=euros(S.argent);
   $('heure').textContent=`Jour ${Math.floor(m/1440)+1}, ${String(Math.floor(m/60)%24).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
   $('vitesse').textContent=S.vit?'▶ ×'+S.vit:'❚❚ Pause';
 }
-function maj(){sauver();traces.clear();tracer();panneau();horloge();placer()}
+function stats(){
+  const e=$('stats'),p=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2})+' €';
+  if(e)e.textContent=`Aujourd’hui : ${S.vj} voyageurs, ${p(S.rj)}\nTotal : ${S.voyageurs} voyageurs, ${p(S.recettes)}\nAchats de bus : ${p(S.depenses)}`;
+}
+function maj(){sauver();traces.clear();tracer();panneau();horloge();stats();placer()}
 $('vitesse').onclick=()=>{S.vit=(S.vit+1)%4;sauver();horloge()};
 map.on('click',async e=>{
   const l=edition;if(!l||occupe)return;
   const p=[e.latlng.lat,e.latlng.lng];
-  if(!l.arrets.length){l.arrets.push(p);l.att.push(0);return maj()}
+  if(!l.arrets.length){
+    occupe=true;message('Recherche de la route…');
+    try{const g=await route(p,[p[0]+.001,p[1]+.001]);l.arrets.push(g[0]);l.att.push(0);message('')}
+    catch(x){message('Pas de route trouvée ici, réessaie.',3000)}
+    occupe=false;return maj();
+  }
   occupe=true;message('Calcul du trajet…');
   try{
     const g=await route(l.arrets.at(-1),p);
