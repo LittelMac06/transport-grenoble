@@ -269,7 +269,7 @@ function horloge(){
 }
 function stats(){
   const e=$('stats'),p=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2})+' €';
-  if(e)e.textContent=`Aujourd’hui : ${S.vj} voyageurs, ${p(S.rj)}\nTotal : ${S.voyageurs} voyageurs, ${p(S.recettes)}\nAchats de bus : ${p(S.depenses)}`;
+  if(e)e.textContent=`Aujourd’hui : ${S.vj} voyageurs, ${p(S.rj)}\nTotal : ${S.voyageurs} voyageurs, ${p(S.recettes)}\nAchats de bus : ${p(S.depenses)}\nVersion ${VERSION}`;
 }
 function maj(){sauver();traces.clear();tracer();panneau();horloge();stats();placer()}
 $('vitesse').onclick=()=>{S.vit=(S.vit+1)%4;sauver();horloge()};
@@ -299,6 +299,17 @@ setInterval(()=>{
 },100);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
+// Mise à jour automatique : augmenter VERSION à chaque nouvelle version
+const VERSION='4';
+async function majAuto(){
+  try{
+    const t=await (await fetch(location.href,{cache:'reload'})).text();
+    const v=(t.match(/const VERSION='(\d+)'/)||[])[1];
+    if(v&&v!==VERSION&&sessionStorage.getItem('maj')!==v){sessionStorage.setItem('maj',v);sauver();location.reload()}
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!edition)majAuto()});
+majAuto();
 </script>
 </body>
 </html>
