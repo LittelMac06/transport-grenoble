@@ -82,6 +82,12 @@ const traces=new Map(),marqueurs=new Map();
 const base=L.GridLayer.prototype._getTiledPixelBounds;
 L.GridLayer.include({_getTiledPixelBounds(c){const b=base.call(this,c),m=this._map.getSize().multiplyBy(.7);return L.bounds(b.min.subtract(m),b.max.add(m))}});
 const rendu=L.svg({padding:.6});
+L.Map.include({
+  // Positions non arrondies au pixel : les lignes ne tremblent plus
+  latLngToLayerPoint(ll){return this.project(L.latLng(ll)).subtract(this.getPixelOrigin())},
+  // Pas d'animation après le pincement : plus de gel ni de flou au relâchement
+  _animateZoom(c,z){this._move(c,z);this.fire('zoom');this._moveEnd(true)}
+});
 const map=L.map('map',{zoomControl:false,attributionControl:false,zoomSnap:0,renderer:rendu,minZoom:14.5,maxZoom:18,bounceAtZoomLimits:false}).setView([45.1885,5.7245],15);
 map.on('zoom',()=>rendu._map&&rendu._reset());
 L.control.attribution({position:'topleft',prefix:false}).addTo(map);
@@ -224,8 +230,8 @@ function tracer(){
   dessin.clearLayers();vehicules.clearLayers();marqueurs.clear();reperes=[];
   for(const l of S.lignes){
     const pts=l.seg.flat();
-    const halo=L.polyline(pts,{color:'#fff',weight:9,interactive:false}).addTo(dessin);
-    L.polyline(pts,{color:l.couleur,weight:5,interactive:false}).addTo(dessin);
+    const halo=L.polyline(pts,{color:'#fff',weight:9,interactive:false,smoothFactor:0,noClip:true}).addTo(dessin);
+    L.polyline(pts,{color:l.couleur,weight:5,interactive:false,smoothFactor:0,noClip:true}).addTo(dessin);
     l.arrets.forEach((a,i)=>{
       const c=L.circleMarker(a,{radius:9,color:l.couleur,weight:3,fillColor:'#fff',fillOpacity:1,interactive:!edition,bubblingMouseEvents:false}).addTo(dessin);
       c.bindTooltip('0',{permanent:true,direction:'top',offset:[0,-6],className:'att'});
@@ -259,7 +265,7 @@ function placer(){
     const ll=point(t,b.d%(2*t.long));
     m.setLatLng(ll);
     if(!vehicules.hasLayer(m))vehicules.addLayer(m);
-    if(!map._animatingZoom)L.DomUtil.setPosition(m._icon,map.project(ll).subtract(map.getPixelOrigin()));
+    L.DomUtil.setPosition(m._icon,map.project(ll).subtract(map.getPixelOrigin()));
     const e=m.getElement()?.querySelector('b'),x=b.n+'/'+MODELES[b.type].places;
     if(e&&e.textContent!==x)e.textContent=x;
   }
@@ -399,7 +405,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='6',NOM='V5';
+const VERSION='7',NOM='V5.0.1';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
