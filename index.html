@@ -51,11 +51,12 @@ input[type=number]{width:90px}
 path.alerte{stroke:#ff3b30;animation:pouls 1s ease-in-out infinite}
 @keyframes pouls{50%{stroke-width:17px;stroke-opacity:.3}}
 .pb{border-left-color:#ff3b30!important;background:#ff3b3030}
+.leaflet-marker-icon{will-change:transform}
 </style>
 </head>
 <body>
 <div id="map"></div>
-<div id="haut" class="verre"><span id="argent"></span><span id="heure"></span><button id="vitesse"></button></div>
+<div id="haut" class="verre"><span id="argent"></span><span id="heure"></span><span><button id="pause"></button> <button id="vitesse"></button></span></div>
 <button id="fond" class="verre"></button>
 <div id="msg" class="verre" hidden></div>
 <div id="version"></div>
@@ -65,8 +66,9 @@ path.alerte{stroke:#ff3b30;animation:pouls 1s ease-in-out infinite}
 const CLE='transport-grenoble-v1',TARIF=5,VIT=20/3.6,
 MODELES={midi:{nom:'Minibus',prix:30000,places:33,long:70},std:{nom:'Bus',prix:50000,places:55,long:100},car:{nom:'Car',prix:70000,places:80,long:112},art:{nom:'Bus articulé',prix:90000,places:100,long:140}},
 COULEURS=['#e6332a','#0a84ff','#30d158','#ff9f0a','#bf5af2','#00b8c4'];
-let S={argent:500000,temps:25200,vit:1,lignes:[],flotte:[],suivant:1,plan:false,voyageurs:0,recettes:0,depenses:0,prix:{u:2,h:3,j:6},jour:1,vj:0,rj:0};
+let S={argent:500000,temps:25200,vit:1,lignes:[],flotte:[],suivant:1,plan:false,voyageurs:0,recettes:0,depenses:0,prix:{u:2,h:3,j:6},jour:1,vj:0,rj:0,infos:{}};
 try{Object.assign(S,JSON.parse(localStorage.getItem(CLE)))}catch(e){}
+if(!S.vit){S.vit=1;S.pause=true}
 for(const l of S.lignes){
   l.id??=S.suivant++;l.att??=l.arrets.map(()=>0);l.seg??=[];
   for(let i=0;i<(l.bus||0);i++)S.flotte.push({id:S.suivant++,type:'std',ligne:l.id,d:i*900,n:0});
@@ -149,10 +151,49 @@ function dessinBus(m,c){
 }
 const mauvaise=l=>Object.keys(l.pb||{}).length>0&&S.flotte.some(b=>b.ligne===l.id);
 const problemes=()=>S.lignes.filter(mauvaise);
+const info=a=>({f:1,...S.infos[a.join()]});
+const CATS=[[t=>t.railway==='station','gare',4],[t=>t.shop==='mall','centre commercial',4],[t=>/univ|college/.test(t.amenity),'université',3],[t=>t.amenity==='hospital','hôpital',3],[t=>t.leisure==='stadium','stade',2],[t=>t.leisure==='park','parc',2],[t=>t.amenity==='school','école',1.5],[t=>t.shop==='supermarket','supermarché',1.5],[t=>/marketplace|theatre|cinema|townhall|sports_centre/.test(t.amenity||t.leisure),'lieu public',1]];
+let analyse=false;
+async function analyser(){
+  if(analyse)return;analyse=true;
+  for(const a of S.lignes.flatMap(l=>l.arrets)){
+    const k=a.join();if(S.infos[k]?.f)continue;
+    try{
+      const z=`(around:250,${k})`,q=`[out:json][timeout:10];(nwr${z}[leisure~"^(park|stadium|sports_centre)$"];nwr${z}[amenity~"^(school|college|university|hospital|marketplace|theatre|cinema|townhall)$"];nwr${z}[shop~"^(mall|supermarket)$"];nwr${z}[railway=station];);out tags;way(around:60,${k})[highway][name];out tags 1;`;
+      const rep=await fetch('https://overpass-api.de/api/interpreter?data='+encodeURIComponent(q));
+      if(!rep.ok)throw 0;
+      const els=(await rep.json()).elements,lieux=[];let score=0,nom;
+      for(const [test,label,pts] of CATS){const e=els.find(e=>test(e.tags||{}));if(e){score+=pts;lieux.push(label);nom??=e.tags.name}}
+      nom??=els.find(e=>e.tags?.highway)?.tags.name;
+      S.infos[k]={f:score<1?.5:score<3?1:score<6?1.8:3,lieux,nom,...S.infos[k]};sauver();
+    }catch(e){break}
+    await new Promise(ok=>setTimeout(ok,1200));
+  }
+  analyse=false;
+}
+function attente(l,i){
+  if(!roule(l))return 'Ligne hors service';
+  const t=trace(l),tour=2*t.long;let min=Infinity;
+  for(const b of S.flotte){
+    if(b.ligne!==l.id)continue;
+    const a=b.d%tour,ecart=q=>(q-a+tour)%tour;
+    for(const q of [t.arr[i],tour-t.arr[i]]){
+      const d=ecart(q);let n=0;
+      for(const x of t.arr)for(const e of new Set([x%tour,(tour-x)%tour]))if(ecart(e)>.1&&ecart(e)<d-.1)n++;
+      min=Math.min(min,d<.1?0:d/VIT+n*30+Math.max(0,b.stop||0));
+    }
+  }
+  return min===Infinity?'Aucun bus sur la ligne':min<1?'Un bus est à l’arrêt':`Prochain bus dans ${Math.ceil(min/60)} min`;
+}
+function details(){
+  const e=$('detail');if(!e||!fiche)return;
+  const {l,i}=fiche,x=info(l.arrets[i]);
+  e.textContent=`${Math.floor(l.att[i]||0)} voyageurs attendent\n${attente(l,i)}\nDemande ${{0.5:'faible',1:'normale',1.8:'forte',3:'très forte'}[x.f]}${x.lieux?.length?' : '+x.lieux.join(', '):''}`;
+}
 function simuler(dt){
   S.temps+=dt;
   const j=Math.floor(S.temps/86400)+1;if(j!==S.jour){S.jour=j;S.vj=S.rj=0}
-  for(const l of S.lignes)if(roule(l))l.att=l.att.map(n=>Math.min(60,n+dt/45*demande()));
+  for(const l of S.lignes)if(roule(l))l.att=l.att.map((n,i)=>Math.random()<dt/45*demande()*info(l.arrets[i]).f?Math.min(60,Math.floor(n)+1):n);
   for(const b of S.flotte){
     const l=S.lignes.find(x=>x.id===b.ligne);if(!roule(l))continue;
     if(b.stop>0){b.stop-=dt;continue}
@@ -178,27 +219,29 @@ const bouton=(texte,parent,action,cls='')=>el('button',{textContent:texte,onclic
 const infobulle=f=>()=>el('div',{textContent:f()});
 const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 30 30" width="30" height="30"><rect x="2" y="2" width="26" height="26" rx="8" fill="${c}" stroke="#fff" stroke-width="2"/><rect x="8" y="6" width="14" height="16" rx="3" fill="#fff"/><path d="M10 9h10v6H10z" fill="${c}"/><circle cx="11.5" cy="18.5" r="1.5" fill="${c}"/><circle cx="18.5" cy="18.5" r="1.5" fill="${c}"/><path d="M11 22v3M19 22v3" stroke="#fff" stroke-width="3"/></svg><b></b>`});
 
-let reperes=[],dernier='';
+let reperes=[],dernier='',fiche=null;
 function tracer(){
   dessin.clearLayers();vehicules.clearLayers();marqueurs.clear();reperes=[];
   for(const l of S.lignes){
     const pts=l.seg.flat();
     const halo=L.polyline(pts,{color:'#fff',weight:9,interactive:false}).addTo(dessin);
     L.polyline(pts,{color:l.couleur,weight:5,interactive:false}).addTo(dessin);
-    reperes.push({o:halo,mal:()=>mauvaise(l)});
     l.arrets.forEach((a,i)=>{
-      const c=L.circleMarker(a,{radius:7,color:l.couleur,weight:3,fillColor:'#fff',fillOpacity:1,interactive:!edition,bubblingMouseEvents:false}).addTo(dessin);
+      const c=L.circleMarker(a,{radius:9,color:l.couleur,weight:3,fillColor:'#fff',fillOpacity:1,interactive:!edition,bubblingMouseEvents:false}).addTo(dessin);
       c.bindTooltip('0',{permanent:true,direction:'top',offset:[0,-6],className:'att'});
-      if(!edition)c.bindPopup(infobulle(()=>`${l.nom}, arrêt ${i+1}\n${Math.floor(l.att[i])} voyageurs attendent`));
+      if(!edition)c.on('click',()=>{fiche={l,i};onglet='Arret';panneau();actualiser()});
       reperes.push({o:c,l,i,mal:()=>mauvaise(l)&&l.pb[i]>0});
     });
   }
 }
 function actualiser(){
   for(const x of reperes){
+    const n=Math.floor(x.l.att[x.i]||0),c=n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30';
+    if(x.c!==c){x.c=c;x.o.setStyle({fillColor:c})}
+    if(x.n!==n){x.n=n;x.o.setTooltipContent(String(n))}
     x.o._path?.classList.toggle('alerte',!!x.mal());
-    if(x.l)x.o.setTooltipContent(String(Math.floor(x.l.att[x.i]||0)));
   }
+  details();
   const p=problemes(),sig=JSON.stringify(p.map(l=>[l.id,l.pb]));
   if(sig!==dernier){dernier=sig;if(onglet==='Alertes')panneau()}
   const e=$('badge');if(e){e.textContent=p.length;e.hidden=!p.length}
@@ -213,8 +256,10 @@ function placer(){
       m.bindPopup(infobulle(()=>`${MODELES[b.type].nom} n°${b.id}\n${l.nom}\n${b.n} / ${MODELES[b.type].places} voyageurs`));
       marqueurs.set(b.id,m);
     }
-    m.setLatLng(point(t,b.d%(2*t.long)));
+    const ll=point(t,b.d%(2*t.long));
+    m.setLatLng(ll);
     if(!vehicules.hasLayer(m))vehicules.addLayer(m);
+    if(!map._animatingZoom)L.DomUtil.setPosition(m._icon,map.project(ll).subtract(map.getPixelOrigin()));
     const e=m.getElement()?.querySelector('b'),x=b.n+'/'+MODELES[b.type].places;
     if(e&&e.textContent!==x)e.textContent=x;
   }
@@ -287,13 +332,19 @@ function panneau(){
       el('input',{type:'number',inputMode:'decimal',min:0,step:.1,value:S.prix[k],onchange:e=>{S.prix[k]=Math.max(0,+e.target.value||0);sauver()}},r);
     }
   }
+  if(onglet==='Arret'&&fiche&&S.lignes.includes(fiche.l)&&fiche.l.arrets[fiche.i]){
+    const {l,i}=fiche,a=l.arrets[i],k=a.join();
+    el('input',{className:'large',value:info(a).nom||`Arrêt ${i+1}`,maxLength:40,onchange:e=>{S.infos[k]={...S.infos[k],nom:e.target.value.trim()};sauver()}},f);
+    el('p',{id:'detail',style:'white-space:pre-line;margin:8px 0'},f);
+    bouton('Fermer',f,()=>{onglet=null;maj()},'large');
+  }
   if(onglet==='Alertes'){
     const p=problemes();
     if(!p.length)el('p',{textContent:'Aucun problème sur le réseau.'},f);
     for(const l of p){
       const c=el('div',{className:'carte pb'},f);
       el('b',{textContent:`${l.nom} : bus trop pleins`},c);
-      for(const i in l.pb)el('div',{textContent:`Arrêt ${+i+1} : ${l.pb[i]} personnes n’ont pas pu monter`},c);
+      for(const i in l.pb)el('div',{textContent:`${info(l.arrets[i]).nom||'Arrêt '+(+i+1)} : ${l.pb[i]} personnes n’ont pas pu monter`},c);
       el('p',{textContent:'Ajoute un bus ou choisis un véhicule plus grand.'},c);
       bouton('Voir la ligne',c,()=>{onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]})},'or');
     }
@@ -309,14 +360,15 @@ function horloge(){
   const m=Math.floor(S.temps/60);
   $('argent').textContent=euros(S.argent);
   $('heure').textContent=`Jour ${Math.floor(m/1440)+1}, ${String(Math.floor(m/60)%24).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
-  $('vitesse').textContent=S.vit?'▶ ×'+S.vit:'❚❚ Pause';
+  $('vitesse').textContent='×'+S.vit;$('pause').textContent=S.pause?'▶':'❚❚';
 }
 function stats(){
   const e=$('stats'),p=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2})+' €';
   if(e)e.textContent=`Aujourd’hui : ${S.vj} voyageurs, ${p(S.rj)}\nTotal : ${S.voyageurs} voyageurs, ${p(S.recettes)}\nAchats de bus : ${p(S.depenses)}`;
 }
-function maj(){sauver();traces.clear();tracer();panneau();actualiser();horloge();stats();placer()}
-$('vitesse').onclick=()=>{S.vit=(S.vit+1)%4;sauver();horloge()};
+function maj(){analyser();sauver();traces.clear();tracer();panneau();actualiser();horloge();stats();placer()}
+$('vitesse').onclick=()=>{S.vit=S.vit%3+1;sauver();horloge()};
+$('pause').onclick=()=>{S.pause=!S.pause;sauver();horloge()};
 map.on('click',async e=>{
   const l=edition;if(!l||occupe)return;
   const p=[e.latlng.lat,e.latlng.lng];
@@ -336,18 +388,18 @@ map.on('click',async e=>{
 });
 let avant=performance.now(),vu=0,sauve=0;
 function boucle(t){
-  const dt=Math.min(1,Math.max(0,t-avant)/1000)*10*S.vit;avant=t;
+  const dt=Math.min(1,Math.max(0,t-avant)/1000)*10*(S.pause?0:S.vit);avant=t;
   if(dt)simuler(dt);
   placer();
   if(t-vu>250){vu=t;horloge();actualiser()}
-  if(t-sauve>5000){sauve=t;sauver()}
+  if(t-sauve>15000){sauve=t;sauver()}
   requestAnimationFrame(boucle);
 }
 requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='5',NOM='V4';
+const VERSION='6',NOM='V5';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
