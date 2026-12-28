@@ -48,10 +48,24 @@ input[type=number]{width:90px}
 #badge{position:absolute;top:-5px;left:-5px;min-width:18px;border-radius:9px;background:#ff3b30;color:#fff;font:700 12px/18px sans-serif}
 .leaflet-marker-icon b{position:absolute;top:30px;left:50%;transform:translateX(-50%);font:700 10px sans-serif;background:#101a2ee6;color:#fff;border-radius:6px;padding:0 4px;white-space:nowrap}
 .leaflet-tooltip.att{padding:0 5px;border:0;font:700 11px sans-serif;color:#101a2e}
-path.alerte{stroke:#ff3b30;animation:pouls 1s ease-in-out infinite}
+path.alerte{stroke:#ff3b30;stroke-width:5px}
+path.clignote{animation:pouls .6s ease-in-out 3}
 @keyframes pouls{50%{stroke-width:17px;stroke-opacity:.3}}
 .pb{border-left-color:#ff3b30!important;background:#ff3b3030}
 .leaflet-marker-icon{will-change:transform}
+.titre{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+.puce{background:#ff3b30;border-radius:99px;padding:0 10px;font-weight:700}
+.ok{background:#30d15826;color:#7ee29b;border-radius:14px;padding:14px;text-align:center;font-weight:700}
+.alarme{background:linear-gradient(160deg,#ff3b3033,#ffffff0d);border:1px solid #ff3b3066;border-radius:16px;padding:12px;margin-bottom:10px}
+.ligne{border-radius:8px;padding:3px 10px;font-weight:700}
+.motif{color:#ff8a80;font-weight:700;font-size:13px}
+.chiffres{display:flex;gap:8px;margin-bottom:6px}
+.chiffres div{flex:1;background:#0004;border-radius:12px;padding:6px;text-align:center}
+.chiffres strong{display:block;font-size:24px}
+.chiffres span,.alarme small{font-size:12px;opacity:.8}
+.arret{display:flex;justify-content:space-between;gap:8px;padding:6px 2px;border-bottom:1px solid #ffffff1a}
+.arret b{color:#ff8a80}
+.alarme small{display:block;margin:8px 0}
 </style>
 </head>
 <body>
@@ -225,6 +239,7 @@ const bouton=(texte,parent,action,cls='')=>el('button',{textContent:texte,onclic
 const infobulle=f=>()=>el('div',{textContent:f()});
 const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 30 30" width="30" height="30"><rect x="2" y="2" width="26" height="26" rx="8" fill="${c}" stroke="#fff" stroke-width="2"/><rect x="8" y="6" width="14" height="16" rx="3" fill="#fff"/><path d="M10 9h10v6H10z" fill="${c}"/><circle cx="11.5" cy="18.5" r="1.5" fill="${c}"/><circle cx="18.5" cy="18.5" r="1.5" fill="${c}"/><path d="M11 22v3M19 22v3" stroke="#fff" stroke-width="3"/></svg><b></b>`});
 
+const vus=new Set();
 let reperes=[],dernier='',fiche=null;
 function tracer(){
   dessin.clearLayers();vehicules.clearLayers();marqueurs.clear();reperes=[];
@@ -245,11 +260,13 @@ function actualiser(){
     const n=Math.floor(x.l.att[x.i]||0),c=n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30';
     if(x.c!==c){x.c=c;x.o.setStyle({fillColor:c})}
     if(x.n!==n){x.n=n;x.o.setTooltipContent(String(n))}
-    x.o._path?.classList.toggle('alerte',!!x.mal());
+    const mal=!!x.mal(),k=x.l.id+':'+x.i,cl=x.o._path?.classList;
+    cl?.toggle('alerte',mal);
+    if(!mal){vus.delete(k);cl?.remove('clignote')}else if(cl&&!vus.has(k)){vus.add(k);cl.add('clignote')}
   }
   details();
   const p=problemes(),sig=JSON.stringify(p.map(l=>[l.id,l.pb]));
-  if(sig!==dernier){dernier=sig;if(onglet==='Alertes')panneau()}
+  if(sig!==dernier){dernier=sig;if(onglet==='Alertes'){const y=$('feuille').scrollTop;panneau();$('feuille').scrollTop=y}}
   const e=$('badge');if(e){e.textContent=p.length;e.hidden=!p.length}
 }
 function placer(){
@@ -345,14 +362,25 @@ function panneau(){
     bouton('Fermer',f,()=>{onglet=null;maj()},'large');
   }
   if(onglet==='Alertes'){
-    const p=problemes();
-    if(!p.length)el('p',{textContent:'Aucun problème sur le réseau.'},f);
+    const p=problemes(),pl=n=>n>1?'s':'';
+    const h=el('div',{className:'titre'},f);
+    el('b',{textContent:'Problèmes du réseau'},h);el('span',{className:'puce',textContent:p.length},h);
+    if(!p.length)el('div',{className:'ok',textContent:'✓ Tout roule sur ton réseau'},f);
     for(const l of p){
-      const c=el('div',{className:'carte pb'},f);
-      el('b',{textContent:`${l.nom} : bus trop pleins`},c);
-      for(const i in l.pb)el('div',{textContent:`${info(l.arrets[i]).nom||'Arrêt '+(+i+1)} : ${l.pb[i]} personnes n’ont pas pu monter`},c);
-      el('p',{textContent:'Ajoute un bus ou choisis un véhicule plus grand.'},c);
-      bouton('Voir la ligne',c,()=>{onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]})},'or');
+      const stops=Object.keys(l.pb).map(Number).sort((x,y)=>l.pb[y]-l.pb[x]);
+      const c=el('div',{className:'alarme'},f),t=el('div',{className:'titre'},c);
+      el('span',{className:'ligne',textContent:l.nom},t).style.background=l.couleur;
+      el('span',{className:'motif',textContent:'Bus trop pleins'},t);
+      const n=el('div',{className:'chiffres'},c);
+      for(const [v,txt] of [[stops.length,`arrêt${pl(stops.length)} concerné${pl(stops.length)}`],[stops.reduce((x,i)=>x+l.pb[i],0),'restés à quai']]){
+        const d=el('div',{},n);el('strong',{textContent:v},d);el('span',{textContent:txt},d);
+      }
+      for(const i of stops){
+        const r=el('div',{className:'arret'},c);
+        el('span',{textContent:info(l.arrets[i]).nom||`Arrêt ${i+1}`},r);el('b',{textContent:'+'+l.pb[i]},r);
+      }
+      el('small',{textContent:'Solution : ajoute un bus ou choisis un véhicule plus grand.'},c);
+      bouton('Voir la ligne',c,()=>{onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]})},'or large');
     }
   }
 }
@@ -405,7 +433,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='7',NOM='V5.0.1';
+const VERSION='8',NOM='V5.0.2';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
