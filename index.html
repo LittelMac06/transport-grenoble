@@ -378,7 +378,7 @@ function dessiner3d(){
   gl.getSource('arrets').setData(fc(S.lignes.flatMap((l,j)=>l.arrets.map((a,i)=>{
     const n=Math.floor(l.att[i]||0);
     const vide=sansBus(l);
-    return point3('Point',lnglat(a),{j,i,n:String(n),c:vide?'#000':l.couleur,f:vide?'#000':n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30'});
+    return point3('Point',lnglat(a),{j,i,n:String(n),c:vide&&!n?'#000':l.couleur,f:couleur(n,vide)});
   }))));
 }
 function montrer(marque,b){
@@ -437,13 +437,13 @@ function tracer(){
   }
 }
 function actualiser(){
-  for(const l of S.lignes)if(!enHeures(l)||sansBus(l)){
+  for(const l of S.lignes)if(!enHeures(l)){
     l.att=l.att.map(()=>0);l.pb={};
     for(const b of S.flotte)if(b.ligne===l.id)b.n=0;
   }
   for(const x of reperes){
-    const n=Math.floor(x.l.att[x.i]||0),c=sansBus(x.l)?'#000':n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30';
-    if(x.c!==c){x.c=c;x.o.setStyle({fillColor:c,color:c==='#000'?c:x.l.couleur})}
+    const n=Math.floor(x.l.att[x.i]||0),c=couleur(n,sansBus(x.l));
+    if(x.c!==c){x.c=c;x.o.setStyle({fillColor:c,color:c==='#000000'?c:x.l.couleur})}
     if(x.n!==n){x.n=n;x.o.setTooltipContent(String(n))}
     const mal=!!x.mal(),k=x.l.id+':'+x.i,cl=x.o._path?.classList;
     cl?.toggle('alerte',mal);
@@ -599,6 +599,19 @@ function horaire(lieux=[]){
   return k;
 }
 const sansBus=l=>!S.flotte.some(b=>b.ligne===l.id);
+// Couleur d'un arrêt ; sans bus, elle s'assombrit jusqu'au noir
+function couleur(n,vide){
+  const c=n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30';
+  if(!vide)return c;
+  const k=Math.min(1,n/10);
+  return '#'+[1,3,5].map(i=>Math.round(parseInt(c.slice(i,i+2),16)*k).toString(16).padStart(2,'0')).join('');
+}
+// Sans bus, les voyageurs quittent l'arrêt petit à petit
+function declin(){
+  for(const l of S.lignes)if(enHeures(l)&&sansBus(l)){
+    l.att=l.att.map(n=>Math.max(0,Math.floor(n)-Math.max(1,Math.ceil(n*.12))));l.pb={};
+  }
+}
 function nuit(){
   const actives=S.lignes.filter(l=>prete(l)&&l.debut!==l.fin&&S.flotte.some(b=>b.ligne===l.id));
   if(edition||!actives.length||actives.some(roule))return 0;
@@ -642,7 +655,7 @@ function boucle(t){
   if(n)horloge();
   if(dt)simuler(dt);
   placer();
-  if(t-vu>250){vu=t;horloge();actualiser();dessiner3d()}
+  if(t-vu>250){vu=t;horloge();declin();actualiser();dessiner3d()}
   if(t-sauve>15000){sauve=t;sauver()}
   requestAnimationFrame(boucle);
 }
@@ -650,7 +663,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='13',NOM='V6.5.1';
+const VERSION='14',NOM='V6.5.2';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
