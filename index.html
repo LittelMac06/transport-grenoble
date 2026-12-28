@@ -72,6 +72,10 @@ button:disabled{opacity:.3}
 path.montre{stroke:#ff3b30;animation:pouls .6s ease-in-out 3}
 #gl{position:fixed;top:0;left:0;width:100%;height:calc(100vh + env(safe-area-inset-top));z-index:500}
 #b3d{top:calc(env(safe-area-inset-top) + 124px);right:10px;width:48px;height:40px;color:#fff;font-weight:700}
+.leaflet-marker-icon i{position:absolute;left:34px;top:-8px;white-space:nowrap;font:700 12px/16px sans-serif;background:#101a2eee;border-radius:8px;padding:2px 7px;color:#30d158;opacity:0;pointer-events:none}
+i em{font-style:normal;color:#ff6159}
+i.flux{animation:flux 2.5s ease-out forwards}
+@keyframes flux{0%{opacity:0;transform:translateY(6px)}10%,75%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-10px)}}
 </style>
 </head>
 <body>
@@ -120,6 +124,7 @@ const vue=()=>(S.vue==='relief'?'plan':S.vue)||(S.plan?'plan':'sat');
 function fond(){
   const v=vue();map.removeLayer(SAT);map.removeLayer(PLAN);(v==='sat'?SAT:PLAN).addTo(map);
   $('fond').textContent=tr(v==='sat'?'Satellite':'Plan');
+  $('b3d').disabled=v==='sat';if(v==='sat')fermer3d();
 }
 $('fond').onclick=()=>{S.vue=vue()==='sat'?'plan':'sat';fond();sauver()};
 $('reglages').onclick=()=>{if(edition)return;onglet=onglet==='Reglages'?null:'Reglages';maj()};
@@ -238,10 +243,11 @@ function simuler(dt){
     if(z<p){b.d=z%tour;continue}
     b.d=p%tour;b.stop=ARRET[S.vit];
     const places=MODELES[b.type].places;
-    b.n-=(i===0||i===t.arr.length-1)?b.n:Math.round(b.n*.3);
+    const descend=(i===0||i===t.arr.length-1)?b.n:Math.round(b.n*.3);b.n-=descend;
     const monte=Math.max(0,Math.min(Math.floor(l.att[i]),places-b.n));
     l.att[i]-=monte;b.n+=monte;
-    for(let k=0;k<monte;k++)encaisser();
+    const solde=S.argent;for(let k=0;k<monte;k++)encaisser();
+    if(monte||descend)b.flux={monte,descend,gain:S.argent-solde,quand:Date.now()};
     l.pb??={};
     if(l.att[i]>=1&&b.n>=places)l.pb[i]=Math.floor(l.att[i]);else delete l.pb[i];
   }
@@ -329,6 +335,7 @@ let gl=null,en3d=false;
 const marques3d=new Map(),fc=f=>({type:'FeatureCollection',features:f}),lnglat=p=>[p[1],p[0]];
 function ouvrir3d(){
   if(en3d||edition)return;
+  if(vue()==='sat')return message('3D indisponible en satellite.',2000);
   en3d=true;$('gl').hidden=false;$('b3d').textContent='2D';
   if(!window.maplibregl){
     const base='https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.';
@@ -339,7 +346,7 @@ function ouvrir3d(){
 }
 function creer3d(){
   const c=map.getCenter();
-  gl=new maplibregl.Map({container:'gl',style:'https://tiles.openfreemap.org/styles/liberty',center:[c.lng,c.lat],zoom:map.getZoom()-1,minZoom:13.5,maxZoom:17,maxPitch:65});
+  gl=new maplibregl.Map({container:'gl',style:'https://tiles.openfreemap.org/styles/liberty',center:[c.lng,c.lat],zoom:map.getZoom()-1,minZoom:14.2,maxZoom:17,maxPitch:65});
   gl.on('load',()=>{
     // carte allégée : pas de petits bâtiments ni de points d'intérêt
     for(const x of gl.getStyle().layers){
@@ -372,6 +379,13 @@ function dessiner3d(){
     return point3('Point',lnglat(a),{j,i,n:String(n),c:l.couleur,f:n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30'});
   }))));
 }
+function montrer(marque,b){
+  const x=b.flux,i=marque?.querySelector('i');
+  if(!i||!x||marque.vu===x.quand||Date.now()-x.quand>2500)return;
+  marque.vu=x.quand;
+  i.innerHTML=(x.monte?`▲ ${x.monte} `:'')+(x.descend?`<em>▼ ${x.descend}</em> `:'')+(x.monte?`+${x.gain.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} €`:'');
+  i.className='';void i.offsetWidth;i.className='flux';
+}
 function placer3d(){
   if(!gl)return;
   for(const b of S.flotte){
@@ -385,6 +399,7 @@ function placer3d(){
       m=new maplibregl.Marker({element:e}).setLngLat(p).addTo(gl);marques3d.set(b.id,m);
     }else m.setLngLat(p);
     m.getElement().querySelector('b').textContent=b.n+'/'+places;
+    montrer(m.getElement(),b);
   }
 }
 $('b3d').onclick=()=>en3d?fermer3d():ouvrir3d();
@@ -401,7 +416,7 @@ map.getContainer().addEventListener('touchmove',e=>{
 function el(tag,props,parent){if(props.textContent!=null)props.textContent=tr(props.textContent);const e=Object.assign(document.createElement(tag),props);parent&&parent.appendChild(e);return e}
 const bouton=(texte,parent,action,cls='')=>el('button',{textContent:texte,onclick:action,className:cls},parent);
 const infobulle=f=>()=>el('div',{textContent:f()});
-const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 30 30" width="30" height="30"><rect x="2" y="2" width="26" height="26" rx="8" fill="${c}" stroke="#fff" stroke-width="2"/><rect x="8" y="6" width="14" height="16" rx="3" fill="#fff"/><path d="M10 9h10v6H10z" fill="${c}"/><circle cx="11.5" cy="18.5" r="1.5" fill="${c}"/><circle cx="18.5" cy="18.5" r="1.5" fill="${c}"/><path d="M11 22v3M19 22v3" stroke="#fff" stroke-width="3"/></svg><b></b>`});
+const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 30 30" width="30" height="30"><rect x="2" y="2" width="26" height="26" rx="8" fill="${c}" stroke="#fff" stroke-width="2"/><rect x="8" y="6" width="14" height="16" rx="3" fill="#fff"/><path d="M10 9h10v6H10z" fill="${c}"/><circle cx="11.5" cy="18.5" r="1.5" fill="${c}"/><circle cx="18.5" cy="18.5" r="1.5" fill="${c}"/><path d="M11 22v3M19 22v3" stroke="#fff" stroke-width="3"/></svg><b></b><i></i>`});
 
 const vus=new Set();
 let reperes=[],dernier='',fiche=null;
@@ -454,6 +469,7 @@ function placer(){
     L.DomUtil.setPosition(m._icon,map.project(ll).subtract(map.getPixelOrigin()));
     const e=m.getElement()?.querySelector('b'),x=b.n+'/'+MODELES[b.type].places;
     if(e&&e.textContent!==x)e.textContent=x;
+    montrer(m.getElement(),b);
   }
 }
 
@@ -630,7 +646,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='11',NOM='V6.1';
+const VERSION='12',NOM='V6.5';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
