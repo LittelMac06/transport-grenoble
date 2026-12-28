@@ -66,11 +66,15 @@ path.clignote{animation:pouls .6s ease-in-out 3}
 .arret{display:flex;justify-content:space-between;gap:8px;padding:6px 2px;border-bottom:1px solid #ffffff1a}
 .arret b{color:#ff8a80}
 .alarme small{display:block;margin:8px 0}
+#haut{padding-left:10px;font-size:14px;gap:4px}
+#haut button{padding:8px 9px;min-width:38px}
+button:disabled{opacity:.3}
+path.montre{stroke:#ff3b30;animation:pouls .6s ease-in-out 3}
 </style>
 </head>
 <body>
 <div id="map"></div>
-<div id="haut" class="verre"><span id="argent"></span><span id="heure"></span><span><button id="pause"></button> <button id="vitesse"></button></span></div>
+<div id="haut" class="verre"><span id="argent"></span><span id="heure"></span><span><button id="pause"></button> <button id="vitesse"></button> <button id="reglages">⚙︎</button></span></div>
 <button id="fond" class="verre"></button>
 <div id="msg" class="verre" hidden></div>
 <div id="version"></div>
@@ -108,10 +112,41 @@ L.control.attribution({position:'topleft',prefix:false}).addTo(map);
 const tuile=(couche,format)=>L.tileLayer(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${couche}&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/${format}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`,{maxNativeZoom:19,maxZoom:20,keepBuffer:10,updateInterval:80,updateWhenIdle:false,attribution:'© IGN'});
 const SAT=tuile('ORTHOIMAGERY.ORTHOPHOTOS','jpeg'),PLAN=tuile('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2','png');
 const dessin=L.layerGroup().addTo(map),vehicules=L.layerGroup().addTo(map);
-function fond(){map.removeLayer(S.plan?SAT:PLAN);(S.plan?PLAN:SAT).addTo(map);$('fond').textContent=S.plan?'Satellite':'Plan'}
-$('fond').onclick=()=>{S.plan=!S.plan;fond();sauver()};
-
-function message(t,ms){const e=$('msg');e.textContent=t;e.hidden=!t;clearTimeout(minuterie);if(ms)minuterie=setTimeout(()=>e.hidden=true,ms)}
+map.createPane('bat').style.zIndex=350;
+const toile=L.canvas({pane:'bat',padding:.5}),batiments=L.layerGroup(),charges=new Set();
+const vue=()=>S.vue||(S.plan?'plan':'sat');
+let charge=false;
+async function charger(){
+  if(vue()!=='relief'||map.getZoom()<15.5||charge)return;charge=true;
+  const b=map.getBounds().pad(.2);
+  try{
+    const rep=await fetch(`https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&OUTPUTFORMAT=application/json&SRSNAME=EPSG:4326&COUNT=2500&BBOX=${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()},urn:ogc:def:crs:EPSG::4326`);
+    const tous=(await rep.json()).features;
+    if(charges.size>5000){batiments.clearLayers();charges.clear()}
+    const neufs=tous.filter(x=>!charges.has(x.id)).map(x=>{
+      charges.add(x.id);
+      const g=x.geometry.type==='MultiPolygon'?x.geometry.coordinates[0]:x.geometry.coordinates;
+      return {pts:g[0].map(c=>c[0]>20?[c[0],c[1]]:[c[1],c[0]]),h:(x.properties.hauteur||6)*.6/111320};
+    }).sort((x,y)=>y.pts[0][0]-x.pts[0][0]);
+    for(const {pts,h} of neufs){
+      const haut=p=>[p[0]+h,p[1]];
+      const murs=pts.slice(1).map((q,i)=>{let a=pts[i],c=q;if(a[1]>c[1])[a,c]=[c,a];return [[a,c,haut(c),haut(a)]]});
+      L.polygon(murs,{renderer:toile,interactive:false,stroke:false,fillColor:'#a9a294',fillOpacity:1,fillRule:'nonzero'}).addTo(batiments);
+      L.polygon(pts.map(haut),{renderer:toile,interactive:false,color:'#9d978a',weight:1,fillColor:'#e6e0d2',fillOpacity:1}).addTo(batiments);
+    }
+  }catch(e){message('Bâtiments indisponibles, réessaie.',3000)}
+  charge=false;
+}
+map.on('moveend',charger);
+function fond(){
+  const v=vue();map.removeLayer(SAT);map.removeLayer(PLAN);(v==='sat'?SAT:PLAN).addTo(map);
+  $('fond').textContent=tr({sat:'Satellite',plan:'Plan',relief:'Relief'}[v]);
+  if(v!=='relief')return map.removeLayer(batiments);
+  batiments.addTo(map);if(map.getZoom()<16)map.setZoom(16);charger();
+}
+$('fond').onclick=()=>{S.vue={sat:'plan',plan:'relief',relief:'sat'}[vue()];fond();sauver()};
+$('reglages').onclick=()=>{if(edition)return;onglet=onglet==='Reglages'?null:'Reglages';maj()};
+function message(t,ms){const e=$('msg');e.textContent=tr(t);e.hidden=!t;clearTimeout(minuterie);if(ms)minuterie=setTimeout(()=>e.hidden=true,ms)}
 async function route(a,b){
   const r=await fetch(`https://data.geopf.fr/navigation/itineraire?resource=bdtopo-osrm&profile=car&optimization=fastest&geometryFormat=geojson&start=${a[1]},${a[0]}&end=${b[1]},${b[0]}`);
   if(!r.ok)throw 0;
@@ -208,7 +243,7 @@ function attente(l,i){
 function details(){
   const e=$('detail');if(!e||!fiche)return;
   const {l,i}=fiche,x=info(l.arrets[i]);
-  e.textContent=`${Math.floor(l.att[i]||0)} voyageurs attendent\n${attente(l,i)}\nDemande ${{0.5:'faible',1:'normale',1.8:'forte',3:'très forte'}[x.f]}${x.lieux?.length?' : '+x.lieux.join(', '):''}`;
+  e.textContent=tr(`${Math.floor(l.att[i]||0)} voyageurs attendent\n${attente(l,i)}\nDemande ${tr({0.5:'faible',1:'normale',1.8:'forte',3:'très forte'}[x.f])}${x.lieux?.length?' : '+x.lieux.map(tr).join(', '):''}`);
 }
 // Durée d'arrêt en secondes de jeu : 1,5 s réelle en ×1, 1 s en ×2, 0,75 s en ×3
 const ARRET={1:15,2:20,3:22.5};
@@ -235,7 +270,85 @@ function simuler(dt){
   }
 }
 
-function el(tag,props,parent){const e=Object.assign(document.createElement(tag),props);parent&&parent.appendChild(e);return e}
+// Fragments (du plus long au plus court) puis mots exacts : français|anglais|espagnol
+const FRAG=`Solution : ajoute un bus ou choisis un véhicule plus grand.|Fix: add a bus or a bigger vehicle.|Solución: añade un bus o un vehículo más grande.
+ : touche la carte pour poser les arrêts (|: tap the map to place stops (|: toca el mapa para poner paradas (
+Trajet non calculé. Relance le jeu avec internet.|Route not calculated. Restart with internet.|Ruta no calculada. Reinicia con internet.
+Pas de route trouvée ici, réessaie.|No road found here, try again.|No hay calle aquí, inténtalo de nuevo.
+ ? Ses bus rentrent au dépôt.|? Its buses return to the depot.|? Sus buses vuelven al depósito.
+Bâtiments indisponibles, réessaie.|Buildings unavailable, try again.|Edificios no disponibles.
+✓ Tout roule sur ton réseau|✓ Your network runs smoothly|✓ Tu red funciona bien
+Dépôt plein (25 places).|Depot full (25 spaces).|Depósito lleno (25 plazas).
+Recherche de la route…|Finding the road…|Buscando la calle…
+Aucun bus sur la ligne|No bus on this line|Ningún bus en la línea
+Créer une ligne de bus|Create a bus line|Crear una línea de bus
+Un bus est à l’arrêt|A bus is at the stop|Hay un bus en la parada
+Prix des tickets (€)|Ticket prices (€)|Precios de billetes (€)
+Problèmes du réseau|Network problems|Problemas de la red
+ voyageurs attendent| passengers waiting| viajeros esperando
+Prochain bus dans |Next bus in |Próximo bus en 
+Ligne hors service|Line out of service|Línea fuera de servicio
+Retirer le dernier|Remove last|Quitar la última
+Calcul du trajet…|Calculating route…|Calculando ruta…
+Pas assez d’argent.|Not enough money.|Dinero insuficiente.
+Terminer la ligne|Finish line|Terminar línea
+ livré au dépôt.| delivered to depot.| entregado al depósito.
+ places occupées| spaces used| plazas ocupadas
+arrêts concernés|stops affected|paradas afectadas
+arrêt concerné|stop affected|parada afectada
+Achats de bus : |Bus purchases: |Compras de buses: 
+Bus trop pleins|Buses too full|Buses llenos
+Aujourd’hui : |Today: |Hoy: 
+Voir la ligne|View line|Ver línea
+restés à quai|left behind|sin subir
+Bus articulé|Articulated bus|Bus articulado
+ voyageurs| passengers| viajeros
+Revendre : |Sell: |Vender: 
+Supprimer |Delete |Eliminar 
+Demande |Demand: |Demanda: 
+ posés).| placed).| puestas).
+Dépôt : |Depot: |Depósito: 
+Car · |Coach · |Autocar · 
+Car n°|Coach n°|Autocar n°
+Arrêt |Stop |Parada 
+Ligne |Line |Línea 
+ places| seats| plazas
+Jour |Day |Día `.split('\n').map(x=>x.split('|'));
+const EXACT=`Voir|View|Ver
+Tracé|Route|Trazado
+Supprimer|Delete|Eliminar
+Fermer|Close|Cerrar
+De|From|De
+à|to|a
+Au dépôt|In depot|En depósito
+Car|Coach|Autocar
+À l’unité|Single|Sencillo
+1 heure|1 hour|1 hora
+Journée|Day pass|Pase diario
+Plan|Map|Plano
+Satellite|Satellite|Satélite
+Relief|3D|3D
+Langue|Language|Idioma
+faible|low|baja
+normale|normal|normal
+forte|high|alta
+très forte|very high|muy alta
+gare|station|estación
+centre commercial|mall|centro comercial
+université|university|universidad
+hôpital|hospital|hospital
+stade|stadium|estadio
+parc|park|parque
+école|school|escuela
+supermarché|supermarket|supermercado
+lieu public|public place|lugar público`.split('\n').map(x=>x.split('|'));
+function tr(t){
+  const i={en:1,es:2}[S.langue];if(!i)return t;
+  let x=String(t);const m=EXACT.find(m=>m[0]===x);if(m)return m[i];
+  for(const f of FRAG)x=x.split(f[0]).join(f[i]);
+  return x;
+}
+function el(tag,props,parent){if(props.textContent!=null)props.textContent=tr(props.textContent);const e=Object.assign(document.createElement(tag),props);parent&&parent.appendChild(e);return e}
 const bouton=(texte,parent,action,cls='')=>el('button',{textContent:texte,onclick:action,className:cls},parent);
 const infobulle=f=>()=>el('div',{textContent:f()});
 const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 30 30" width="30" height="30"><rect x="2" y="2" width="26" height="26" rx="8" fill="${c}" stroke="#fff" stroke-width="2"/><rect x="8" y="6" width="14" height="16" rx="3" fill="#fff"/><path d="M10 9h10v6H10z" fill="${c}"/><circle cx="11.5" cy="18.5" r="1.5" fill="${c}"/><circle cx="18.5" cy="18.5" r="1.5" fill="${c}"/><path d="M11 22v3M19 22v3" stroke="#fff" stroke-width="3"/></svg><b></b>`});
@@ -315,7 +428,7 @@ function panneau(){
       el('span',{textContent:`${S.flotte.filter(b=>b.ligne===l.id).length} bus`},r);
       bouton('Voir',r,()=>{onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]})});
       bouton('Tracé',r,()=>editer(l));
-      bouton('Supprimer',r,()=>{if(confirm(`Supprimer ${l.nom} ? Ses bus rentrent au dépôt.`)){supprimer(l);maj()}});
+      bouton('Supprimer',r,()=>{if(confirm(tr(`Supprimer ${l.nom} ? Ses bus rentrent au dépôt.`))){supprimer(l);maj()}});
     }
     bouton('Créer une ligne de bus',f,()=>{
       const id=S.suivant++,l={id,nom:'Ligne '+(S.lignes.length+1),couleur:COULEURS[S.lignes.length%6],debut:'06:00',fin:'22:00',arrets:[],att:[],seg:[]};
@@ -362,6 +475,11 @@ function panneau(){
     el('p',{id:'detail',style:'white-space:pre-line;margin:8px 0'},f);
     bouton('Fermer',f,()=>{onglet=null;maj()},'large');
   }
+  if(onglet==='Reglages'){
+    el('b',{textContent:'Langue'},f);
+    const rg=el('div',{className:'rang'},f);
+    for(const [c,nom] of [['fr','Français'],['en','English'],['es','Español']])bouton(nom,rg,()=>{S.langue=c;fond();maj()},(S.langue||'fr')===c?'or':'');
+  }
   if(onglet==='Alertes'){
     const p=problemes(),pl=n=>n>1?'s':'';
     const h=el('div',{className:'titre'},f);
@@ -381,7 +499,10 @@ function panneau(){
         el('span',{textContent:info(l.arrets[i]).nom||`Arrêt ${i+1}`},r);el('b',{textContent:'+'+l.pb[i]},r);
       }
       el('small',{textContent:'Solution : ajoute un bus ou choisis un véhicule plus grand.'},c);
-      bouton('Voir la ligne',c,()=>{onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]})},'or large');
+      bouton('Voir la ligne',c,()=>{
+        const touches=Object.keys(l.pb).map(Number);l.pb={};onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]});
+        for(const x of reperes)if(x.l===l&&touches.includes(x.i)){const k=x.o._path?.classList;k?.add('montre');setTimeout(()=>k?.remove('montre'),2000)}
+      },'or large');
     }
   }
 }
@@ -390,16 +511,21 @@ function supprimer(l){
   S.lignes=S.lignes.filter(x=>x!==l);
 }
 function editer(l){edition=l;l.pb={};map.closePopup();map.doubleClickZoom.disable();maj()}
+function nuit(){
+  const actives=S.lignes.filter(l=>prete(l)&&l.debut!==l.fin&&S.flotte.some(b=>b.ligne===l.id));
+  if(edition||!actives.length||actives.some(roule))return 0;
+  return Math.min(...actives.map(l=>(minutes(l.debut)*60-S.temps%86400+86400)%86400))+.01;
+}
 function horloge(){
   stats();
   const m=Math.floor(S.temps/60);
   $('argent').textContent=euros(S.argent);
-  $('heure').textContent=`Jour ${Math.floor(m/1440)+1}, ${String(Math.floor(m/60)%24).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
-  $('vitesse').textContent='×'+S.vit;$('pause').textContent=S.pause?'▶':'❚❚';
+  $('heure').textContent=tr('Jour ')+`${Math.floor(m/1440)+1}, ${String(Math.floor(m/60)%24).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
+  $('vitesse').textContent='×'+S.vit;$('vitesse').disabled=!!nuit();$('pause').textContent=S.pause?'▶':'❚❚';
 }
 function stats(){
   const e=$('stats'),p=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2})+' €';
-  if(e)e.textContent=`Aujourd’hui : ${S.vj} voyageurs, ${p(S.rj)}\nTotal : ${S.voyageurs} voyageurs, ${p(S.recettes)}\nAchats de bus : ${p(S.depenses)}`;
+  if(e)e.textContent=tr(`Aujourd’hui : ${S.vj} voyageurs, ${p(S.rj)}\nTotal : ${S.voyageurs} voyageurs, ${p(S.recettes)}\nAchats de bus : ${p(S.depenses)}`);
 }
 function maj(){analyser();sauver();traces.clear();tracer();panneau();actualiser();horloge();stats();placer()}
 $('vitesse').onclick=()=>{S.vit=S.vit%3+1;sauver();horloge()};
@@ -423,7 +549,9 @@ map.on('click',async e=>{
 });
 let avant=performance.now(),vu=0,sauve=0;
 function boucle(t){
-  const dt=Math.min(1,Math.max(0,t-avant)/1000)*10*(S.pause?0:S.vit);avant=t;
+  const reel=Math.min(1,Math.max(0,t-avant)/1000),n=nuit();avant=t;
+  const dt=S.pause?0:n?Math.min(reel*3600,n):reel*10*S.vit;
+  if(n)horloge();
   if(dt)simuler(dt);
   placer();
   if(t-vu>250){vu=t;horloge();actualiser()}
@@ -434,7 +562,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='9',NOM='V5.0.3';
+const VERSION='10',NOM='V6';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
