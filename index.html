@@ -200,7 +200,7 @@ function attente(l,i){
     for(const q of [t.arr[i],tour-t.arr[i]]){
       const d=ecart(q);let n=0;
       for(const x of t.arr)for(const e of new Set([x%tour,(tour-x)%tour]))if(ecart(e)>.1&&ecart(e)<d-.1)n++;
-      min=Math.min(min,d<.1?0:d/VIT+n*30+Math.max(0,b.stop||0));
+      min=Math.min(min,d<.1?0:d/VIT+n*ARRET[S.vit]+Math.max(0,b.stop||0));
     }
   }
   return min===Infinity?'Aucun bus sur la ligne':min<1?'Un bus est à l’arrêt':`Prochain bus dans ${Math.ceil(min/60)} min`;
@@ -210,6 +210,8 @@ function details(){
   const {l,i}=fiche,x=info(l.arrets[i]);
   e.textContent=`${Math.floor(l.att[i]||0)} voyageurs attendent\n${attente(l,i)}\nDemande ${{0.5:'faible',1:'normale',1.8:'forte',3:'très forte'}[x.f]}${x.lieux?.length?' : '+x.lieux.join(', '):''}`;
 }
+// Durée d'arrêt en secondes de jeu : 1,5 s réelle en ×1, 1 s en ×2, 0,75 s en ×3
+const ARRET={1:15,2:20,3:22.5};
 function simuler(dt){
   S.temps+=dt;
   const j=Math.floor(S.temps/86400)+1;if(j!==S.jour){S.jour=j;S.vj=S.rj=0}
@@ -222,8 +224,7 @@ function simuler(dt){
     let p=Infinity,i=0;
     t.arr.forEach((x,k)=>{for(const q of [x,tour-x])if(q>a+.01&&q<p){p=q;i=k}});
     if(z<p){b.d=z%tour;continue}
-    // Arrêt de 30 s de jeu, soit 3 s à la vitesse ×1
-    b.d=p%tour;b.stop=30;
+    b.d=p%tour;b.stop=ARRET[S.vit];
     const places=MODELES[b.type].places;
     b.n-=(i===0||i===t.arr.length-1)?b.n:Math.round(b.n*.3);
     const monte=Math.max(0,Math.min(Math.floor(l.att[i]),places-b.n));
@@ -433,7 +434,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='8',NOM='V5.0.2';
+const VERSION='9',NOM='V5.0.3';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
