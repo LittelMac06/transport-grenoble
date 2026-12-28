@@ -70,12 +70,16 @@ path.clignote{animation:pouls .6s ease-in-out 3}
 #haut button{padding:8px 9px;min-width:38px}
 button:disabled{opacity:.3}
 path.montre{stroke:#ff3b30;animation:pouls .6s ease-in-out 3}
+#gl{position:fixed;top:0;left:0;width:100%;height:calc(100vh + env(safe-area-inset-top));z-index:500}
+#b3d{top:calc(env(safe-area-inset-top) + 124px);right:10px;width:48px;height:40px;color:#fff;font-weight:700}
 </style>
 </head>
 <body>
 <div id="map"></div>
 <div id="haut" class="verre"><span id="argent"></span><span id="heure"></span><span><button id="pause"></button> <button id="vitesse"></button> <button id="reglages">⚙︎</button></span></div>
 <button id="fond" class="verre"></button>
+<button id="b3d" class="verre">3D</button>
+<div id="gl" hidden></div>
 <div id="msg" class="verre" hidden></div>
 <div id="version"></div>
 <div id="bas" class="verre"><div id="feuille"></div></div>
@@ -112,39 +116,12 @@ L.control.attribution({position:'topleft',prefix:false}).addTo(map);
 const tuile=(couche,format)=>L.tileLayer(`https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${couche}&STYLE=normal&TILEMATRIXSET=PM&FORMAT=image/${format}&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}`,{maxNativeZoom:19,maxZoom:20,keepBuffer:10,updateInterval:80,updateWhenIdle:false,attribution:'© IGN'});
 const SAT=tuile('ORTHOIMAGERY.ORTHOPHOTOS','jpeg'),PLAN=tuile('GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2','png');
 const dessin=L.layerGroup().addTo(map),vehicules=L.layerGroup().addTo(map);
-map.createPane('bat').style.zIndex=350;
-const toile=L.canvas({pane:'bat',padding:.5}),batiments=L.layerGroup(),charges=new Set();
-const vue=()=>S.vue||(S.plan?'plan':'sat');
-let charge=false;
-async function charger(){
-  if(vue()!=='relief'||map.getZoom()<15.5||charge)return;charge=true;
-  const b=map.getBounds().pad(.2);
-  try{
-    const rep=await fetch(`https://data.geopf.fr/wfs/ows?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=BDTOPO_V3:batiment&OUTPUTFORMAT=application/json&SRSNAME=EPSG:4326&COUNT=2500&BBOX=${b.getSouth()},${b.getWest()},${b.getNorth()},${b.getEast()},urn:ogc:def:crs:EPSG::4326`);
-    const tous=(await rep.json()).features;
-    if(charges.size>5000){batiments.clearLayers();charges.clear()}
-    const neufs=tous.filter(x=>!charges.has(x.id)).map(x=>{
-      charges.add(x.id);
-      const g=x.geometry.type==='MultiPolygon'?x.geometry.coordinates[0]:x.geometry.coordinates;
-      return {pts:g[0].map(c=>c[0]>20?[c[0],c[1]]:[c[1],c[0]]),h:(x.properties.hauteur||6)*.6/111320};
-    }).sort((x,y)=>y.pts[0][0]-x.pts[0][0]);
-    for(const {pts,h} of neufs){
-      const haut=p=>[p[0]+h,p[1]];
-      const murs=pts.slice(1).map((q,i)=>{let a=pts[i],c=q;if(a[1]>c[1])[a,c]=[c,a];return [[a,c,haut(c),haut(a)]]});
-      L.polygon(murs,{renderer:toile,interactive:false,stroke:false,fillColor:'#a9a294',fillOpacity:1,fillRule:'nonzero'}).addTo(batiments);
-      L.polygon(pts.map(haut),{renderer:toile,interactive:false,color:'#9d978a',weight:1,fillColor:'#e6e0d2',fillOpacity:1}).addTo(batiments);
-    }
-  }catch(e){message('Bâtiments indisponibles, réessaie.',3000)}
-  charge=false;
-}
-map.on('moveend',charger);
+const vue=()=>(S.vue==='relief'?'plan':S.vue)||(S.plan?'plan':'sat');
 function fond(){
   const v=vue();map.removeLayer(SAT);map.removeLayer(PLAN);(v==='sat'?SAT:PLAN).addTo(map);
-  $('fond').textContent=tr({sat:'Satellite',plan:'Plan',relief:'Relief'}[v]);
-  if(v!=='relief')return map.removeLayer(batiments);
-  batiments.addTo(map);if(map.getZoom()<16)map.setZoom(16);charger();
+  $('fond').textContent=tr(v==='sat'?'Satellite':'Plan');
 }
-$('fond').onclick=()=>{S.vue={sat:'plan',plan:'relief',relief:'sat'}[vue()];fond();sauver()};
+$('fond').onclick=()=>{S.vue=vue()==='sat'?'plan':'sat';fond();sauver()};
 $('reglages').onclick=()=>{if(edition)return;onglet=onglet==='Reglages'?null:'Reglages';maj()};
 function message(t,ms){const e=$('msg');e.textContent=tr(t);e.hidden=!t;clearTimeout(minuterie);if(ms)minuterie=setTimeout(()=>e.hidden=true,ms)}
 async function route(a,b){
@@ -250,7 +227,7 @@ const ARRET={1:15,2:20,3:22.5};
 function simuler(dt){
   S.temps+=dt;
   const j=Math.floor(S.temps/86400)+1;if(j!==S.jour){S.jour=j;S.vj=S.rj=0}
-  for(const l of S.lignes)if(roule(l))l.att=l.att.map((n,i)=>Math.random()<dt/45*demande()*info(l.arrets[i]).f?Math.min(60,Math.floor(n)+1):n);
+  for(const l of S.lignes)if(roule(l))l.att=l.att.map((n,i)=>Math.random()<dt/45*demande()*info(l.arrets[i]).f*horaire(info(l.arrets[i]).lieux)?Math.min(60,Math.floor(n)+1):n);
   for(const b of S.flotte){
     const l=S.lignes.find(x=>x.id===b.ligne);if(!roule(l))continue;
     if(b.stop>0){b.stop-=dt;continue}
@@ -348,6 +325,79 @@ function tr(t){
   for(const f of FRAG)x=x.split(f[0]).join(f[i]);
   return x;
 }
+let gl=null,en3d=false;
+const marques3d=new Map(),fc=f=>({type:'FeatureCollection',features:f}),lnglat=p=>[p[1],p[0]];
+function ouvrir3d(){
+  if(en3d||edition)return;
+  en3d=true;$('gl').hidden=false;$('b3d').textContent='2D';
+  if(!window.maplibregl){
+    const base='https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.';
+    el('link',{rel:'stylesheet',href:base+'css'},document.head);
+    el('script',{src:base+'js',onload:creer3d,onerror:()=>{fermer3d();message('3D indisponible.',3000)}},document.head);
+  }else if(!gl)creer3d();
+  else{const c=map.getCenter();gl.resize();gl.jumpTo({center:[c.lng,c.lat],zoom:map.getZoom()-1,pitch:0});gl.easeTo({pitch:55});dessiner3d()}
+}
+function creer3d(){
+  const c=map.getCenter();
+  gl=new maplibregl.Map({container:'gl',style:'https://tiles.openfreemap.org/styles/liberty',center:[c.lng,c.lat],zoom:map.getZoom()-1,minZoom:13.5,maxZoom:17,maxPitch:65});
+  gl.on('load',()=>{
+    // carte allégée : pas de petits bâtiments ni de points d'intérêt
+    for(const x of gl.getStyle().layers){
+      const src=x['source-layer'];
+      if(x.type==='fill-extrusion')gl.setFilter(x.id,['>=',['get','render_height'],11]);
+      else if(src==='building'||src==='poi')gl.setLayoutProperty(x.id,'visibility','none');
+    }
+    for(const id of ['reseau','arrets'])gl.addSource(id,{type:'geojson',data:fc([])});
+    gl.addLayer({id:'halo',type:'line',source:'reseau',paint:{'line-color':'#fff','line-width':9}});
+    gl.addLayer({id:'traces',type:'line',source:'reseau',paint:{'line-color':['get','c'],'line-width':5}});
+    gl.addLayer({id:'pts',type:'circle',source:'arrets',paint:{'circle-radius':9,'circle-color':['get','f'],'circle-stroke-width':3,'circle-stroke-color':['get','c']}});
+    gl.addLayer({id:'nb',type:'symbol',source:'arrets',layout:{'text-field':['get','n'],'text-font':['Noto Sans Bold'],'text-size':12,'text-offset':[0,-1.6],'text-allow-overlap':true},paint:{'text-halo-color':'#fff','text-halo-width':2}});
+    gl.on('click','pts',e=>{const p=e.features[0].properties;fiche={l:S.lignes[p.j],i:p.i};onglet='Arret';panneau();actualiser()});
+    dessiner3d();gl.easeTo({pitch:55});
+  });
+  // revenir à plat avec deux doigts ramène à la 2D
+  gl.on('pitchend',e=>{if(e.originalEvent&&gl.getPitch()<8)fermer3d()});
+}
+function fermer3d(){
+  if(!en3d)return;
+  en3d=false;$('gl').hidden=true;$('b3d').textContent='3D';
+  if(gl){const c=gl.getCenter();map.setView([c.lat,c.lng],gl.getZoom()+1)}
+}
+function dessiner3d(){
+  if(!en3d||!gl?.getSource('arrets'))return;
+  const point3=(type,coordinates,properties)=>({type:'Feature',properties,geometry:{type,coordinates}});
+  gl.getSource('reseau').setData(fc(S.lignes.filter(l=>l.seg.length).map(l=>point3('LineString',l.seg.flat().map(lnglat),{c:l.couleur}))));
+  gl.getSource('arrets').setData(fc(S.lignes.flatMap((l,j)=>l.arrets.map((a,i)=>{
+    const n=Math.floor(l.att[i]||0);
+    return point3('Point',lnglat(a),{j,i,n:String(n),c:l.couleur,f:n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30'});
+  }))));
+}
+function placer3d(){
+  if(!gl)return;
+  for(const b of S.flotte){
+    const l=S.lignes.find(x=>x.id===b.ligne);let m=marques3d.get(b.id);
+    if(!roule(l)||trace(l).long<1){m?.remove();marques3d.delete(b.id);continue}
+    const t=trace(l),p=lnglat(point(t,b.d%(2*t.long))),places=MODELES[b.type].places;
+    if(!m){
+      const e=el('div',{className:'leaflet-marker-icon',innerHTML:icone(l.couleur).options.html});
+      e.style.width=e.style.height='30px';
+      e.onclick=()=>message(`${MODELES[b.type].nom} n°${b.id} · ${b.n}/${places}`,3000);
+      m=new maplibregl.Marker({element:e}).setLngLat(p).addTo(gl);marques3d.set(b.id,m);
+    }else m.setLngLat(p);
+    m.getElement().querySelector('b').textContent=b.n+'/'+places;
+  }
+}
+$('b3d').onclick=()=>en3d?fermer3d():ouvrir3d();
+map.on('movestart',fermer3d);
+// glisser deux doigts vers le haut ou le bas ouvre la 3D
+let doigts=null;
+const touches=e=>[...e.touches].map(t=>[t.clientX,t.clientY]);
+map.getContainer().addEventListener('touchstart',e=>{doigts=e.touches.length===2?touches(e):null},{passive:true,capture:true});
+map.getContainer().addEventListener('touchmove',e=>{
+  if(!doigts||e.touches.length!==2)return;
+  const d=touches(e).map(([x,y],i)=>[x-doigts[i][0],y-doigts[i][1]]);
+  if(d.every(([x,y])=>Math.abs(y)>30&&Math.abs(y)>2*Math.abs(x))&&d[0][1]*d[1][1]>0){doigts=null;ouvrir3d()}
+},{passive:true,capture:true});
 function el(tag,props,parent){if(props.textContent!=null)props.textContent=tr(props.textContent);const e=Object.assign(document.createElement(tag),props);parent&&parent.appendChild(e);return e}
 const bouton=(texte,parent,action,cls='')=>el('button',{textContent:texte,onclick:action,className:cls},parent);
 const infobulle=f=>()=>el('div',{textContent:f()});
@@ -356,7 +406,7 @@ const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 
 const vus=new Set();
 let reperes=[],dernier='',fiche=null;
 function tracer(){
-  dessin.clearLayers();vehicules.clearLayers();marqueurs.clear();reperes=[];
+  dessin.clearLayers();vehicules.clearLayers();marqueurs.clear();reperes=[];marques3d.forEach(m=>m.remove());marques3d.clear();
   for(const l of S.lignes){
     const pts=l.seg.flat();
     const halo=L.polyline(pts,{color:'#fff',weight:9,interactive:false,smoothFactor:0,noClip:true}).addTo(dessin);
@@ -370,6 +420,10 @@ function tracer(){
   }
 }
 function actualiser(){
+  for(const l of S.lignes)if(!enHeures(l)){
+    l.att=l.att.map(()=>0);l.pb={};
+    for(const b of S.flotte)if(b.ligne===l.id)b.n=0;
+  }
   for(const x of reperes){
     const n=Math.floor(x.l.att[x.i]||0),c=n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30';
     if(x.c!==c){x.c=c;x.o.setStyle({fillColor:c})}
@@ -384,6 +438,7 @@ function actualiser(){
   const e=$('badge');if(e){e.textContent=p.length;e.hidden=!p.length}
 }
 function placer(){
+  if(en3d)return placer3d();
   for(const b of S.flotte){
     const l=S.lignes.find(x=>x.id===b.ligne);let m=marqueurs.get(b.id);
     if(!roule(l)){m&&vehicules.removeLayer(m);continue}
@@ -510,7 +565,20 @@ function supprimer(l){
   for(const b of S.flotte)if(b.ligne===l.id){b.ligne=null;b.n=0}
   S.lignes=S.lignes.filter(x=>x!==l);
 }
-function editer(l){edition=l;l.pb={};map.closePopup();map.doubleClickZoom.disable();maj()}
+function editer(l){fermer3d();edition=l;l.pb={};map.closePopup();map.doubleClickZoom.disable();maj()}
+function enHeures(l){
+  const m=Math.floor(S.temps/60)%1440,a=minutes(l.debut),b=minutes(l.fin);
+  return a<=b?m>=a&&m<b:m>=a||m<b;
+}
+function horaire(lieux=[]){
+  const h=(S.temps/3600)%24,a=(x,y)=>h>=x&&h<y,est=(...n)=>n.some(x=>lieux.includes(x));
+  let k=a(0,6)?.2:a(6,7)?.7:a(7,9)?2:a(12,14)?1.3:a(16,19)?1.9:a(19,22)?.6:a(22,24)?.25:.8;
+  if(est('école','université')&&(a(7,9)||a(16,18)))k*=1.5;
+  if(est('centre commercial','supermarché')&&a(10,19))k*=1.3;
+  if(est('parc')&&a(14,19))k*=1.3;
+  if(est('stade')&&a(18,22))k*=1.5;
+  return k;
+}
 function nuit(){
   const actives=S.lignes.filter(l=>prete(l)&&l.debut!==l.fin&&S.flotte.some(b=>b.ligne===l.id));
   if(edition||!actives.length||actives.some(roule))return 0;
@@ -554,7 +622,7 @@ function boucle(t){
   if(n)horloge();
   if(dt)simuler(dt);
   placer();
-  if(t-vu>250){vu=t;horloge();actualiser()}
+  if(t-vu>250){vu=t;horloge();actualiser();dessiner3d()}
   if(t-sauve>15000){sauve=t;sauver()}
   requestAnimationFrame(boucle);
 }
@@ -562,7 +630,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='10',NOM='V6';
+const VERSION='11',NOM='V6.1';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
