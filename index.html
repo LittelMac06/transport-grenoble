@@ -76,6 +76,7 @@ path.montre{stroke:#ff3b30;animation:pouls .6s ease-in-out 3}
 i em{font-style:normal;color:#ff6159}
 i.flux{animation:flux 2.5s ease-out forwards}
 @keyframes flux{0%{opacity:0;transform:translateY(6px)}10%,75%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-10px)}}
+.vide{background:#ff9f0a30;color:#ffb84d;border-radius:8px;padding:4px 10px;margin-top:6px;font-weight:700}
 </style>
 </head>
 <body>
@@ -232,7 +233,7 @@ const ARRET={1:15,2:20,3:22.5};
 function simuler(dt){
   S.temps+=dt;
   const j=Math.floor(S.temps/86400)+1;if(j!==S.jour){S.jour=j;S.vj=S.rj=0}
-  for(const l of S.lignes)if(roule(l))l.att=l.att.map((n,i)=>Math.random()<dt/45*demande()*info(l.arrets[i]).f*horaire(info(l.arrets[i]).lieux)?Math.min(60,Math.floor(n)+1):n);
+  for(const l of S.lignes)if(roule(l)&&!sansBus(l))l.att=l.att.map((n,i)=>Math.random()<dt/45*demande()*info(l.arrets[i]).f*horaire(info(l.arrets[i]).lieux)?Math.min(60,Math.floor(n)+1):n);
   for(const b of S.flotte){
     const l=S.lignes.find(x=>x.id===b.ligne);if(!roule(l))continue;
     if(b.stop>0){b.stop-=dt;continue}
@@ -376,7 +377,8 @@ function dessiner3d(){
   gl.getSource('reseau').setData(fc(S.lignes.filter(l=>l.seg.length).map(l=>point3('LineString',l.seg.flat().map(lnglat),{c:l.couleur}))));
   gl.getSource('arrets').setData(fc(S.lignes.flatMap((l,j)=>l.arrets.map((a,i)=>{
     const n=Math.floor(l.att[i]||0);
-    return point3('Point',lnglat(a),{j,i,n:String(n),c:l.couleur,f:n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30'});
+    const vide=sansBus(l);
+    return point3('Point',lnglat(a),{j,i,n:String(n),c:vide?'#000':l.couleur,f:vide?'#000':n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30'});
   }))));
 }
 function montrer(marque,b){
@@ -435,13 +437,13 @@ function tracer(){
   }
 }
 function actualiser(){
-  for(const l of S.lignes)if(!enHeures(l)){
+  for(const l of S.lignes)if(!enHeures(l)||sansBus(l)){
     l.att=l.att.map(()=>0);l.pb={};
     for(const b of S.flotte)if(b.ligne===l.id)b.n=0;
   }
   for(const x of reperes){
-    const n=Math.floor(x.l.att[x.i]||0),c=n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30';
-    if(x.c!==c){x.c=c;x.o.setStyle({fillColor:c})}
+    const n=Math.floor(x.l.att[x.i]||0),c=sansBus(x.l)?'#000':n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30';
+    if(x.c!==c){x.c=c;x.o.setStyle({fillColor:c,color:c==='#000'?c:x.l.couleur})}
     if(x.n!==n){x.n=n;x.o.setTooltipContent(String(n))}
     const mal=!!x.mal(),k=x.l.id+':'+x.i,cl=x.o._path?.classList;
     cl?.toggle('alerte',mal);
@@ -490,6 +492,7 @@ function panneau(){
     for(const l of S.lignes){
       const c=el('div',{className:'carte'},f);c.style.borderColor=l.couleur;
       el('input',{className:'large',value:l.nom,maxLength:40,onchange:e=>{l.nom=e.target.value.trim()||l.nom;sauver()}},c);
+      if(sansBus(l))el('div',{className:'vide',textContent:'⚠︎ Aucun bus sur la ligne'},c);
       const h=el('div',{className:'rang'},c);
       for(const [cle,texte] of [['debut','De'],['fin','à']]){
         el('span',{textContent:texte},h);
@@ -595,6 +598,7 @@ function horaire(lieux=[]){
   if(est('stade')&&a(18,22))k*=1.5;
   return k;
 }
+const sansBus=l=>!S.flotte.some(b=>b.ligne===l.id);
 function nuit(){
   const actives=S.lignes.filter(l=>prete(l)&&l.debut!==l.fin&&S.flotte.some(b=>b.ligne===l.id));
   if(edition||!actives.length||actives.some(roule))return 0;
@@ -646,7 +650,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='12',NOM='V6.5';
+const VERSION='13',NOM='V6.5.1';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
