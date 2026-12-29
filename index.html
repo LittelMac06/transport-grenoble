@@ -87,8 +87,13 @@ i.flux{animation:flux 2.5s ease-out forwards}
 .stop .ex{right:-9px;background:#ff3b30;font-size:14px;display:none}
 .stop.plein .ex{display:block}
 .stop .nom{position:absolute;top:44px;left:50%;transform:translateX(-50%);max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fff;color:#444;border-radius:6px;padding:1px 6px;font:700 11px sans-serif;box-shadow:0 1px 4px #0006}
-.stop.clignote .pin,.stop.montre .pin{animation:saut .5s ease-in-out 3}
 @keyframes saut{50%{opacity:.15;transform:scale(1.25)}}
+.stop{width:34px;height:42px}
+.stop .pin{transform:scale(.75);transform-origin:50% 100%}
+.stop .pin path{transition:fill .8s}
+.stop .h{box-shadow:0 0 0 1.5px #fff}
+.stop .nom{top:43px;max-width:100px;padding:0 4px;font-size:9px}
+.stop .ex{top:6px;right:-3px;min-width:15px;font:800 11px/15px sans-serif}
 </style>
 </head>
 <body>
@@ -372,12 +377,9 @@ function creer3d(){
       if(x.type==='fill-extrusion')gl.setFilter(x.id,['>=',['get','render_height'],11]);
       else if(src==='building'||src==='poi')gl.setLayoutProperty(x.id,'visibility','none');
     }
-    for(const id of ['reseau','arrets'])gl.addSource(id,{type:'geojson',data:fc([])});
+    for(const id of ['reseau'])gl.addSource(id,{type:'geojson',data:fc([])});
     gl.addLayer({id:'halo',type:'line',source:'reseau',paint:{'line-color':'#fff','line-width':9}});
     gl.addLayer({id:'traces',type:'line',source:'reseau',paint:{'line-color':['get','c'],'line-width':5}});
-    gl.addLayer({id:'pts',type:'circle',source:'arrets',paint:{'circle-radius':9,'circle-color':['get','f'],'circle-stroke-width':3,'circle-stroke-color':['get','c']}});
-    gl.addLayer({id:'nb',type:'symbol',source:'arrets',layout:{'text-field':['get','n'],'text-font':['Noto Sans Bold'],'text-size':12,'text-offset':[0,-1.6],'text-allow-overlap':true},paint:{'text-halo-color':'#fff','text-halo-width':2}});
-    gl.on('click','pts',e=>{const p=e.features[0].properties;fiche={l:S.lignes[p.j],i:p.i};onglet='Arret';panneau();actualiser()});
     dessiner3d();gl.easeTo({pitch:55});
   });
   // revenir à plat avec deux doigts ramène à la 2D
@@ -389,22 +391,21 @@ function fermer3d(){
   if(gl){const c=gl.getCenter();map.setView([c.lat,c.lng],gl.getZoom()+1)}
 }
 function dessiner3d(){
-  if(!en3d||!gl?.getSource('arrets'))return;
+  if(!en3d||!gl?.getSource('reseau'))return;
   const point3=(type,coordinates,properties)=>({type:'Feature',properties,geometry:{type,coordinates}});
   gl.getSource('reseau').setData(fc(S.lignes.filter(l=>l.seg.length).map(l=>point3('LineString',l.seg.flat().map(lnglat),{c:l.couleur}))));
-  gl.getSource('arrets').setData(fc(S.lignes.flatMap((l,j)=>l.arrets.map((a,i)=>{
-    const n=Math.floor(l.att[i]||0);
-    const vide=sansBus(l);
-    return point3('Point',lnglat(a),{j,i,n:String(n),c:vide&&!n?'#000':l.couleur,f:couleur(n,vide)});
-  }))));
-}
-function montrer(marque,b){
-  const x=b.flux,[g,d]=marque?.querySelectorAll('i')||[];
-  if(!d||!x||marque.vu===x.quand||Date.now()-x.quand>2500)return;
-  marque.vu=x.quand;
-  g.innerHTML=(x.monte?`▲ ${x.monte}`:'')+(x.descend?`<em>▼ ${x.descend}</em>`:'');
-  d.textContent=x.monte?`+${x.gain.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} €`:'';
-  for(const e of [g,d]){e.className='';void e.offsetWidth;e.className='flux'}
+  const garde=new Set();
+  for(const l of S.lignes)l.arrets.forEach((a,i)=>{
+    const k=l.id+':'+a.join();garde.add(k);
+    let m=arrets3d.get(k);
+    if(!m){
+      const e=el('div',{className:'stop',innerHTML:HTML_ARRET});
+      e.onclick=ev=>{ev.stopPropagation();fiche={l,i};onglet='Arret';panneau();actualiser()};
+      m=new maplibregl.Marker({element:e,anchor:'bottom'}).setLngLat(lnglat(a)).addTo(gl);arrets3d.set(k,m);
+    }
+    habiller(m.getElement(),l,i);
+  });
+  for(const [k,m] of arrets3d)if(!garde.has(k)){m.remove();arrets3d.delete(k)}
 }
 function placer3d(){
   if(!gl)return;
@@ -439,16 +440,17 @@ const infobulle=f=>()=>el('div',{textContent:f()});
 const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 30 30" width="30" height="30"><rect x="2" y="2" width="26" height="26" rx="8" fill="${c}" stroke="#fff" stroke-width="2"/><rect x="8" y="6" width="14" height="16" rx="3" fill="#fff"/><path d="M10 9h10v6H10z" fill="${c}"/><circle cx="11.5" cy="18.5" r="1.5" fill="${c}"/><circle cx="18.5" cy="18.5" r="1.5" fill="${c}"/><path d="M11 22v3M19 22v3" stroke="#fff" stroke-width="3"/></svg><b></b><i></i><i></i>`});
 
 const goutte=c=>`<svg width="34" height="42"><path fill="${c}" d="M17 42C10 32 1 26 1 16a16 16 0 1132 0c0 10-9 16-16 26z"/></svg>`;
-const vus=new Set();
+const HTML_ARRET=`<div class="pin">${goutte('#30d158')}<span class="h">H</span></div><span class="ex">!</span><div class="nom"></div>`;
+const vus=new Set(),fins=new Map(),arrets3d=new Map();
 let reperes=[],dernier='',fiche=null;
 function tracer(){
-  dessin.clearLayers();vehicules.clearLayers();marqueurs.clear();reperes=[];marques3d.forEach(m=>m.remove());marques3d.clear();
+  dessin.clearLayers();vehicules.clearLayers();marqueurs.clear();reperes=[];marques3d.forEach(m=>m.remove());marques3d.clear();arrets3d.forEach(m=>m.remove());arrets3d.clear();
   for(const l of S.lignes){
     const pts=l.seg.flat();
     const halo=L.polyline(pts,{color:'#fff',weight:9,interactive:false,smoothFactor:0,noClip:true}).addTo(dessin);
     L.polyline(pts,{color:l.couleur,weight:5,interactive:false,smoothFactor:0,noClip:true}).addTo(dessin);
     l.arrets.forEach((a,i)=>{
-      const o=L.marker(a,{interactive:!edition,bubblingMouseEvents:false,icon:L.divIcon({className:'stop',iconSize:[34,42],iconAnchor:[17,42],html:`<div class="pin">${goutte('#fff')}${goutte('#30d158')}<span class="h">H</span></div><span class="nb"></span><span class="ex">!</span><div class="nom"></div>`})}).addTo(dessin);
+      const o=L.marker(a,{interactive:!edition,bubblingMouseEvents:false,icon:L.divIcon({className:'stop',iconSize:[34,42],iconAnchor:[17,42],html:HTML_ARRET})}).addTo(dessin);
       if(!edition)o.on('click',()=>{fiche={l,i};onglet='Arret';panneau();actualiser()});
       reperes.push({o,l,i,mal:()=>mauvaise(l)&&l.pb[i]>0});
     });
@@ -460,20 +462,10 @@ function actualiser(){
     for(const b of S.flotte)if(b.ligne===l.id)b.n=0;
   }
   for(const x of reperes){
-    const e=x.o.getElement();if(!e)continue;
-    const n=Math.floor(x.l.att[x.i]||0),vide=sansBus(x.l),c=couleur(n,vide);
-    if(x.sig!==n+c){
-      x.sig=n+c;
-      const niv=e.querySelectorAll('svg')[1];
-      niv.style.clipPath=`inset(${vide&&!n?0:100-100*Math.max(.2,Math.min(1,n/40))}% 0 0 0)`;
-      niv.firstChild.setAttribute('fill',c);
-      e.querySelector('.nb').textContent=n;
-    }
-    const nom=info(x.l.arrets[x.i]).nom||tr(`Arrêt ${x.i+1}`),t=e.querySelector('.nom');
-    if(t.textContent!==nom)t.textContent=nom;
     const k=x.l.id+':'+x.i;
     if(!x.mal())vus.delete(k);
-    else if(!vus.has(k)){vus.add(k);e.classList.add('clignote','plein');setTimeout(()=>e.classList.remove('clignote','plein'),5000)}
+    else if(!vus.has(k)){vus.add(k);fins.set(k,Date.now()+10000)}
+    const e=x.o.getElement();if(e)habiller(e,x.l,x.i);
   }
   details();
   const p=problemes(),sig=JSON.stringify(p.map(l=>[l.id,l.pb]));
@@ -601,7 +593,7 @@ function panneau(){
       el('small',{textContent:'Solution : ajoute un bus ou choisis un véhicule plus grand.'},c);
       bouton('Voir la ligne',c,()=>{
         const touches=Object.keys(l.pb).map(Number);l.pb={};onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]});
-        for(const x of reperes)if(x.l===l&&touches.includes(x.i)){const k=x.o.getElement()?.classList;k?.add('montre');setTimeout(()=>k?.remove('montre'),2000)}
+        for(const i of touches)fins.set(l.id+':'+i,Date.now()+10000);
       },'or large');
     }
   }
@@ -625,12 +617,19 @@ function horaire(lieux=[]){
   return k;
 }
 const sansBus=l=>!S.flotte.some(b=>b.ligne===l.id);
-// Couleur d'un arrêt ; sans bus, elle s'assombrit jusqu'au noir
+// Couleur d'un arrêt en dégradé continu ; sans bus, elle s'assombrit jusqu'au noir
 function couleur(n,vide){
-  const c=n<10?'#30d158':n<20?'#ffd60a':n<35?'#ff9f0a':'#ff3b30';
-  if(!vide)return c;
-  const k=Math.min(1,n/10);
-  return '#'+[1,3,5].map(i=>Math.round(parseInt(c.slice(i,i+2),16)*k).toString(16).padStart(2,'0')).join('');
+  const P=[[0,48,209,88],[12,255,214,10],[24,255,159,10],[38,255,59,48]],m=Math.min(38,n);
+  let i=1;while(i<3&&m>P[i][0])i++;
+  const a=P[i-1],b=P[i],f=(m-a[0])/(b[0]-a[0]),k=vide?Math.min(1,n/10):1;
+  return '#'+[1,2,3].map(j=>Math.round((a[j]+(b[j]-a[j])*f)*k).toString(16).padStart(2,'0')).join('');
+}
+function habiller(e,l,i){
+  const c=couleur(Math.floor(l.att[i]||0),sansBus(l)),p=e.querySelector('path');
+  if(p.getAttribute('fill')!==c)p.setAttribute('fill',c);
+  const nom=info(l.arrets[i]).nom||tr(`Arrêt ${i+1}`),t=e.querySelector('.nom');
+  if(t.textContent!==nom)t.textContent=nom;
+  e.classList.toggle('plein',fins.get(l.id+':'+i)>Date.now());
 }
 // Sans bus, les voyageurs quittent l'arrêt petit à petit
 function declin(){
@@ -689,7 +688,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='15',NOM='V7';
+const VERSION='16',NOM='V7.1';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
