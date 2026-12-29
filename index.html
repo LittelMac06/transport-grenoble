@@ -72,11 +72,23 @@ button:disabled{opacity:.3}
 path.montre{stroke:#ff3b30;animation:pouls .6s ease-in-out 3}
 #gl{position:fixed;top:0;left:0;width:100%;height:calc(100vh + env(safe-area-inset-top));z-index:500}
 #b3d{top:calc(env(safe-area-inset-top) + 124px);right:10px;width:48px;height:40px;color:#fff;font-weight:700}
-.leaflet-marker-icon i{position:absolute;left:34px;top:-8px;white-space:nowrap;font:700 12px/16px sans-serif;background:#101a2eee;border-radius:8px;padding:2px 7px;color:#30d158;opacity:0;pointer-events:none}
-i em{font-style:normal;color:#ff6159}
+.leaflet-marker-icon i{position:absolute;top:-2px;font:800 13px/15px sans-serif;font-style:normal;white-space:nowrap;color:#3dff7a;text-shadow:0 0 3px #000,0 1px 3px #000,0 0 6px #000;opacity:0;pointer-events:none}
+.leaflet-marker-icon i:first-of-type{right:34px;text-align:right}
+.leaflet-marker-icon i:last-of-type{left:34px;top:5px}
+i em{display:block;font-style:normal;color:#ff5a4f}
 i.flux{animation:flux 2.5s ease-out forwards}
 @keyframes flux{0%{opacity:0;transform:translateY(6px)}10%,75%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-10px)}}
 .vide{background:#ff9f0a30;color:#ffb84d;border-radius:8px;padding:4px 10px;margin-top:6px;font-weight:700}
+.stop .pin{position:relative;width:34px;height:42px;filter:drop-shadow(0 2px 3px #0008)}
+.stop svg{position:absolute;left:0;top:0}
+.stop .h{position:absolute;left:6px;top:5px;width:22px;height:22px;border:3px solid #3fa45b;border-radius:50%;background:#ffd84d;color:#2f7d45;font:800 13px/16px sans-serif;text-align:center}
+.stop .nb,.stop .ex{position:absolute;top:-7px;min-width:18px;border-radius:9px;color:#fff;font:700 11px/18px sans-serif;text-align:center}
+.stop .nb{left:-9px;background:#101a2e}
+.stop .ex{right:-9px;background:#ff3b30;font-size:14px;display:none}
+.stop.plein .ex{display:block}
+.stop .nom{position:absolute;top:44px;left:50%;transform:translateX(-50%);max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#fff;color:#444;border-radius:6px;padding:1px 6px;font:700 11px sans-serif;box-shadow:0 1px 4px #0006}
+.stop.clignote .pin,.stop.montre .pin{animation:saut .5s ease-in-out 3}
+@keyframes saut{50%{opacity:.15;transform:scale(1.25)}}
 </style>
 </head>
 <body>
@@ -233,7 +245,12 @@ const ARRET={1:15,2:20,3:22.5};
 function simuler(dt){
   S.temps+=dt;
   const j=Math.floor(S.temps/86400)+1;if(j!==S.jour){S.jour=j;S.vj=S.rj=0}
-  for(const l of S.lignes)if(roule(l)&&!sansBus(l))l.att=l.att.map((n,i)=>Math.random()<dt/45*demande()*info(l.arrets[i]).f*horaire(info(l.arrets[i]).lieux)?Math.min(60,Math.floor(n)+1):n);
+  for(const l of S.lignes)if(roule(l)&&!sansBus(l))l.att=l.att.map((n,i)=>{
+    const x=info(l.arrets[i]);n=Math.floor(n);
+    if(Math.random()<dt/150*demande()*x.f*horaire(x.lieux))n++;
+    if(Math.random()<dt*n/2400)n--;
+    return n;
+  });
   for(const b of S.flotte){
     const l=S.lignes.find(x=>x.id===b.ligne);if(!roule(l))continue;
     if(b.stop>0){b.stop-=dt;continue}
@@ -382,11 +399,12 @@ function dessiner3d(){
   }))));
 }
 function montrer(marque,b){
-  const x=b.flux,i=marque?.querySelector('i');
-  if(!i||!x||marque.vu===x.quand||Date.now()-x.quand>2500)return;
+  const x=b.flux,[g,d]=marque?.querySelectorAll('i')||[];
+  if(!d||!x||marque.vu===x.quand||Date.now()-x.quand>2500)return;
   marque.vu=x.quand;
-  i.innerHTML=(x.monte?`▲ ${x.monte} `:'')+(x.descend?`<em>▼ ${x.descend}</em> `:'')+(x.monte?`+${x.gain.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} €`:'');
-  i.className='';void i.offsetWidth;i.className='flux';
+  g.innerHTML=(x.monte?`▲ ${x.monte}`:'')+(x.descend?`<em>▼ ${x.descend}</em>`:'');
+  d.textContent=x.monte?`+${x.gain.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} €`:'';
+  for(const e of [g,d]){e.className='';void e.offsetWidth;e.className='flux'}
 }
 function placer3d(){
   if(!gl)return;
@@ -418,8 +436,9 @@ map.getContainer().addEventListener('touchmove',e=>{
 function el(tag,props,parent){if(props.textContent!=null)props.textContent=tr(props.textContent);const e=Object.assign(document.createElement(tag),props);parent&&parent.appendChild(e);return e}
 const bouton=(texte,parent,action,cls='')=>el('button',{textContent:texte,onclick:action,className:cls},parent);
 const infobulle=f=>()=>el('div',{textContent:f()});
-const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 30 30" width="30" height="30"><rect x="2" y="2" width="26" height="26" rx="8" fill="${c}" stroke="#fff" stroke-width="2"/><rect x="8" y="6" width="14" height="16" rx="3" fill="#fff"/><path d="M10 9h10v6H10z" fill="${c}"/><circle cx="11.5" cy="18.5" r="1.5" fill="${c}"/><circle cx="18.5" cy="18.5" r="1.5" fill="${c}"/><path d="M11 22v3M19 22v3" stroke="#fff" stroke-width="3"/></svg><b></b><i></i>`});
+const icone=c=>L.divIcon({className:'',iconSize:[30,30],html:`<svg viewBox="0 0 30 30" width="30" height="30"><rect x="2" y="2" width="26" height="26" rx="8" fill="${c}" stroke="#fff" stroke-width="2"/><rect x="8" y="6" width="14" height="16" rx="3" fill="#fff"/><path d="M10 9h10v6H10z" fill="${c}"/><circle cx="11.5" cy="18.5" r="1.5" fill="${c}"/><circle cx="18.5" cy="18.5" r="1.5" fill="${c}"/><path d="M11 22v3M19 22v3" stroke="#fff" stroke-width="3"/></svg><b></b><i></i><i></i>`});
 
+const goutte=c=>`<svg width="34" height="42"><path fill="${c}" d="M17 42C10 32 1 26 1 16a16 16 0 1132 0c0 10-9 16-16 26z"/></svg>`;
 const vus=new Set();
 let reperes=[],dernier='',fiche=null;
 function tracer(){
@@ -429,10 +448,9 @@ function tracer(){
     const halo=L.polyline(pts,{color:'#fff',weight:9,interactive:false,smoothFactor:0,noClip:true}).addTo(dessin);
     L.polyline(pts,{color:l.couleur,weight:5,interactive:false,smoothFactor:0,noClip:true}).addTo(dessin);
     l.arrets.forEach((a,i)=>{
-      const c=L.circleMarker(a,{radius:9,color:l.couleur,weight:3,fillColor:'#fff',fillOpacity:1,interactive:!edition,bubblingMouseEvents:false}).addTo(dessin);
-      c.bindTooltip('0',{permanent:true,direction:'top',offset:[0,-6],className:'att'});
-      if(!edition)c.on('click',()=>{fiche={l,i};onglet='Arret';panneau();actualiser()});
-      reperes.push({o:c,l,i,mal:()=>mauvaise(l)&&l.pb[i]>0});
+      const o=L.marker(a,{interactive:!edition,bubblingMouseEvents:false,icon:L.divIcon({className:'stop',iconSize:[34,42],iconAnchor:[17,42],html:`<div class="pin">${goutte('#fff')}${goutte('#30d158')}<span class="h">H</span></div><span class="nb"></span><span class="ex">!</span><div class="nom"></div>`})}).addTo(dessin);
+      if(!edition)o.on('click',()=>{fiche={l,i};onglet='Arret';panneau();actualiser()});
+      reperes.push({o,l,i,mal:()=>mauvaise(l)&&l.pb[i]>0});
     });
   }
 }
@@ -442,12 +460,20 @@ function actualiser(){
     for(const b of S.flotte)if(b.ligne===l.id)b.n=0;
   }
   for(const x of reperes){
-    const n=Math.floor(x.l.att[x.i]||0),c=couleur(n,sansBus(x.l));
-    if(x.c!==c){x.c=c;x.o.setStyle({fillColor:c,color:c==='#000000'?c:x.l.couleur})}
-    if(x.n!==n){x.n=n;x.o.setTooltipContent(String(n))}
-    const mal=!!x.mal(),k=x.l.id+':'+x.i,cl=x.o._path?.classList;
-    cl?.toggle('alerte',mal);
-    if(!mal){vus.delete(k);cl?.remove('clignote')}else if(cl&&!vus.has(k)){vus.add(k);cl.add('clignote')}
+    const e=x.o.getElement();if(!e)continue;
+    const n=Math.floor(x.l.att[x.i]||0),vide=sansBus(x.l),c=couleur(n,vide);
+    if(x.sig!==n+c){
+      x.sig=n+c;
+      const niv=e.querySelectorAll('svg')[1];
+      niv.style.clipPath=`inset(${vide&&!n?0:100-100*Math.max(.2,Math.min(1,n/40))}% 0 0 0)`;
+      niv.firstChild.setAttribute('fill',c);
+      e.querySelector('.nb').textContent=n;
+    }
+    const nom=info(x.l.arrets[x.i]).nom||tr(`Arrêt ${x.i+1}`),t=e.querySelector('.nom');
+    if(t.textContent!==nom)t.textContent=nom;
+    const k=x.l.id+':'+x.i;
+    if(!x.mal())vus.delete(k);
+    else if(!vus.has(k)){vus.add(k);e.classList.add('clignote','plein');setTimeout(()=>e.classList.remove('clignote','plein'),5000)}
   }
   details();
   const p=problemes(),sig=JSON.stringify(p.map(l=>[l.id,l.pb]));
@@ -461,7 +487,7 @@ function placer(){
     if(!roule(l)){m&&vehicules.removeLayer(m);continue}
     const t=trace(l);if(t.long<1)continue;
     if(!m){
-      m=L.marker(l.arrets[0],{icon:icone(l.couleur),bubblingMouseEvents:false});
+      m=L.marker(l.arrets[0],{icon:icone(l.couleur),bubblingMouseEvents:false,zIndexOffset:1000});
       m.bindPopup(infobulle(()=>`${MODELES[b.type].nom} n°${b.id}\n${l.nom}\n${b.n} / ${MODELES[b.type].places} voyageurs`));
       marqueurs.set(b.id,m);
     }
@@ -575,7 +601,7 @@ function panneau(){
       el('small',{textContent:'Solution : ajoute un bus ou choisis un véhicule plus grand.'},c);
       bouton('Voir la ligne',c,()=>{
         const touches=Object.keys(l.pb).map(Number);l.pb={};onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]});
-        for(const x of reperes)if(x.l===l&&touches.includes(x.i)){const k=x.o._path?.classList;k?.add('montre');setTimeout(()=>k?.remove('montre'),2000)}
+        for(const x of reperes)if(x.l===l&&touches.includes(x.i)){const k=x.o.getElement()?.classList;k?.add('montre');setTimeout(()=>k?.remove('montre'),2000)}
       },'or large');
     }
   }
@@ -651,7 +677,7 @@ map.on('click',async e=>{
 let avant=performance.now(),vu=0,sauve=0;
 function boucle(t){
   const reel=Math.min(1,Math.max(0,t-avant)/1000),n=nuit();avant=t;
-  const dt=S.pause?0:n?Math.min(reel*3600,n):reel*10*S.vit;
+  const dt=S.pause?0:n?Math.min(reel*14400,n):reel*10*S.vit;
   if(n)horloge();
   if(dt)simuler(dt);
   placer();
@@ -663,7 +689,7 @@ requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
 // Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='14',NOM='V6.5.2';
+const VERSION='15',NOM='V7';
 $('version').textContent=NOM;
 async function majAuto(){
   try{
