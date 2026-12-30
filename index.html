@@ -115,6 +115,16 @@ i.flux{animation:flux 2.5s ease-out forwards}
 .bleu{background:#4aa3e0;padding:14px}
 .actions{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:6px}
 .rouge{background:#ff453a33;color:#ff8a80}
+#bas.page{animation:monte .28s ease-out}
+@keyframes monte{from{transform:translateY(100%)}to{transform:none}}
+#bas.page #feuille{overflow:auto}
+#bas.page #feuille>:not(.liste){flex-shrink:0}
+.entete{position:sticky;top:0;z-index:2;background:#151c1a;touch-action:none}
+.poignee{width:44px;height:5px;margin:0 auto 8px;border-radius:3px;background:#5b6b66}
+#bas.page .carte{margin:0;border-left-width:4px;border-radius:12px;background:#222d29}
+#bas.page .or{background:#4aa3e0;color:#fff}
+#bas.page #stats{padding:12px;border-radius:12px;background:#222d29;line-height:1.9}
+#bas.page .rang:has(input[type=number]){justify-content:space-between;margin:0;padding:8px 12px;border-radius:12px;background:#222d29}
 </style>
 </head>
 <body>
@@ -129,7 +139,7 @@ i.flux{animation:flux 2.5s ease-out forwards}
 <nav id="onglets"></nav>
 <script>
 // Script à part : la mise à jour marche même si le jeu a un bug
-const VERSION='18',NOM='V8';
+const VERSION='19',NOM='V8.5';
 document.getElementById('version').textContent=NOM;
 addEventListener('error',e=>{const m=document.getElementById('msg');m.textContent='Erreur : '+e.message;m.hidden=false});
 async function majAuto(){
@@ -358,7 +368,10 @@ Arrêt |Stop |Parada
 Ligne |Line |Línea 
  places| seats| plazas
 Jour |Day |Día `.split('\n').map(x=>x.split('|'));
-const EXACT=`Annuler|Cancel|Cancelar
+const EXACT=`Boutique|Shop|Tienda
+Dépôt|Depot|Depósito
+Argent|Money|Dinero
+Annuler|Cancel|Cancelar
 Terminer|Finish|Terminar
 ↶ Retirer|↶ Undo|↶ Quitar
 Touche la carte pour poser tes arrêts.|Tap the map to place your stops.|Toca el mapa para poner paradas.
@@ -553,8 +566,13 @@ function placer(){
 }
 
 function panneau(){
-  const f=$('feuille'),nav=$('onglets');f.innerHTML=nav.innerHTML='';
-  $('bas').classList.toggle('page',onglet==='Lignes'&&!edition);
+  const f=$('feuille'),nav=$('onglets');
+  // on garde la position de défilement quand la même page se rafraîchit
+  const meme=onglet===vuAvant,y=f.scrollTop,yl=f.querySelector('.liste')?.scrollTop||0;vuAvant=onglet;
+  f.innerHTML=nav.innerHTML='';
+  const enPage=PAGES.includes(onglet)&&!edition;
+  $('bas').classList.toggle('page',enPage);
+  if(meme)queueMicrotask(()=>{f.scrollTop=y;const z=f.querySelector('.liste');if(z)z.scrollTop=yl});
   if(edition){
     const t=el('div',{className:'titre'},f);
     el('span',{className:'ligne',textContent:edition.nom},t).style.background=edition.couleur;
@@ -574,6 +592,7 @@ function panneau(){
     return;
   }
   for(const nom in ICONES){const b=bouton('',nav,()=>{onglet=onglet===nom?null:nom;maj()},onglet===nom?'or':'');b.innerHTML=ICONES[nom];if(nom==='Alertes')el('span',{id:'badge',hidden:true},b);b.ariaLabel=nom}
+  if(enPage)entete(f,onglet);
   if(onglet==='Lignes')pageLignes(f);
   if(onglet==='Boutique'){
     el('p',{textContent:`Dépôt : ${S.flotte.length} / 25 places`},f);
@@ -653,9 +672,7 @@ function voir(l){
   const b=new maplibregl.LngLatBounds();l.arrets.forEach(a=>b.extend(lnglat(a)));gl.fitBounds(b,{padding:60,pitch:55});
 }
 function pageLignes(f){
-  const nb=l=>S.flotte.filter(b=>b.ligne===l.id).length,haut=el('div',{className:'titre'},f);
-  el('b',{className:'grand',textContent:'Lignes'},haut);
-  bouton('✕',haut,()=>{onglet=null;choix=null;maj()},'rond');
+  const nb=l=>S.flotte.filter(b=>b.ligne===l.id).length;
   const l=S.lignes.find(x=>x.id===choix);
   if(l){
     bouton('‹ Retour',f,()=>{choix=null;maj()});
@@ -704,6 +721,33 @@ function majLignes(){
     c.classList.toggle('ko',pb||vide);
   }
 }
+const PAGES=['Lignes','Boutique','Dépôt','Argent'],bas=$('bas');
+let vuAvant=null,y0=null,glisse=0;
+function entete(f,titre){
+  const h=el('div',{className:'entete'},f);el('div',{className:'poignee'},h);
+  const t=el('div',{className:'titre'},h);el('b',{className:'grand',textContent:titre},t);
+  bouton('✕',t,fermerPage,'rond');
+}
+function fermerPage(){
+  bas.style.transition='transform .22s ease-in';bas.style.transform='translateY(100%)';
+  setTimeout(()=>{onglet=null;choix=null;maj();bas.style.transition=bas.style.transform=''},220);
+}
+// glisser l'en-tête vers le bas ferme la page
+bas.addEventListener('touchstart',e=>{
+  y0=bas.classList.contains('page')&&e.target.closest('.entete')&&!e.target.closest('button')?e.touches[0].clientY:null;glisse=0;
+},{passive:true});
+bas.addEventListener('touchmove',e=>{
+  if(y0===null)return;
+  e.preventDefault();glisse=Math.max(0,e.touches[0].clientY-y0);
+  bas.style.transition='none';bas.style.transform=`translateY(${glisse}px)`;
+},{passive:false});
+const lacher=()=>{
+  if(y0===null)return;
+  y0=null;
+  if(glisse>90)return fermerPage();
+  bas.style.transition='transform .2s';bas.style.transform='';
+};
+bas.addEventListener('touchend',lacher);bas.addEventListener('touchcancel',lacher);
 function supprimer(l){
   for(const b of S.flotte)if(b.ligne===l.id){b.ligne=null;b.n=0}
   S.lignes=S.lignes.filter(x=>x!==l);
