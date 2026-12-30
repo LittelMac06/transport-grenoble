@@ -96,6 +96,25 @@ i.flux{animation:flux 2.5s ease-out forwards}
 .stop .ex{top:6px;right:-3px;min-width:15px;font:800 11px/15px sans-serif}
 .stop svg{z-index:0}
 .stop .h,.stop .ex{z-index:1}
+#bas.page{top:calc(env(safe-area-inset-top) + 68px);left:0;right:0;bottom:0;z-index:1200;border-radius:22px 22px 0 0;background:#151c1a;padding:14px 12px calc(env(safe-area-inset-bottom) + 10px)}
+#bas.page #feuille{max-height:none;height:100%;display:flex;flex-direction:column;gap:9px}
+.liste{flex:1;min-height:0;overflow:auto}
+.grand{font-size:20px}
+.rond{width:40px;height:40px;padding:0;border-radius:50%}
+.champ{width:100%;background:#222d29;padding:12px}
+.actif{background:#2f4a4a}
+.orange{color:#ffb020}
+.droite{margin-left:auto;background:none}
+.lc{margin-bottom:6px;padding:10px 12px;border-radius:12px;background:#222d29}
+.tete{margin-left:8px;color:#7ee2a8;font-size:18px}
+.lc.ko .tete,.souci{color:#ffb020}
+.gain{color:#7ee2a8;font-weight:700}
+.meta{display:flex;gap:8px;align-items:center;margin-top:4px;color:#aab5b1}
+.meta svg{display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
+.souci{font-weight:700}
+.bleu{background:#4aa3e0;padding:14px}
+.actions{display:grid;grid-template-columns:1fr 1fr 1.2fr;gap:6px}
+.rouge{background:#ff453a33;color:#ff8a80}
 </style>
 </head>
 <body>
@@ -110,7 +129,7 @@ i.flux{animation:flux 2.5s ease-out forwards}
 <nav id="onglets"></nav>
 <script>
 // Script à part : la mise à jour marche même si le jeu a un bug
-const VERSION='17',NOM='V7.1.1';
+const VERSION='18',NOM='V8';
 document.getElementById('version').textContent=NOM;
 addEventListener('error',e=>{const m=document.getElementById('msg');m.textContent='Erreur : '+e.message;m.hidden=false});
 async function majAuto(){
@@ -266,7 +285,7 @@ function details(){
 const ARRET={1:15,2:20,3:22.5};
 function simuler(dt){
   S.temps+=dt;
-  const j=Math.floor(S.temps/86400)+1;if(j!==S.jour){S.jour=j;S.vj=S.rj=0}
+  const j=Math.floor(S.temps/86400)+1;if(j!==S.jour){S.jour=j;S.vj=S.rj=0;S.lignes.forEach(x=>x.rj=0)}
   for(const l of S.lignes)if(roule(l)&&!sansBus(l))l.att=l.att.map((n,i)=>{
     const x=info(l.arrets[i]);n=Math.floor(n);
     if(Math.random()<dt/150*demande()*x.f*horaire(x.lieux))n++;
@@ -287,6 +306,7 @@ function simuler(dt){
     const monte=Math.max(0,Math.min(Math.floor(l.att[i]),places-b.n));
     l.att[i]-=monte;b.n+=monte;
     const solde=S.argent;for(let k=0;k<monte;k++)encaisser();
+    l.rj=(l.rj||0)+S.argent-solde;
     if(monte||descend)b.flux={monte,descend,gain:S.argent-solde,quand:Date.now()};
     l.pb??={};
     if(l.att[i]>=1&&b.n>=places)l.pb[i]=Math.floor(l.att[i]);else delete l.pb[i];
@@ -294,7 +314,8 @@ function simuler(dt){
 }
 
 // Fragments (du plus long au plus court) puis mots exacts : français|anglais|espagnol
-const FRAG=`Solution : ajoute un bus ou choisis un véhicule plus grand.|Fix: add a bus or a bigger vehicle.|Solución: añade un bus o un vehículo más grande.
+const FRAG=` arrêt(s)| stop(s)| parada(s)
+Solution : ajoute un bus ou choisis un véhicule plus grand.|Fix: add a bus or a bigger vehicle.|Solución: añade un bus o un vehículo más grande.
  : touche la carte pour poser les arrêts (|: tap the map to place stops (|: toca el mapa para poner paradas (
 Trajet non calculé. Relance le jeu avec internet.|Route not calculated. Restart with internet.|Ruta no calculada. Reinicia con internet.
 Pas de route trouvée ici, réessaie.|No road found here, try again.|No hay calle aquí, inténtalo de nuevo.
@@ -337,7 +358,19 @@ Arrêt |Stop |Parada
 Ligne |Line |Línea 
  places| seats| plazas
 Jour |Day |Día `.split('\n').map(x=>x.split('|'));
-const EXACT=`Voir|View|Ver
+const EXACT=`Annuler|Cancel|Cancelar
+Terminer|Finish|Terminar
+↶ Retirer|↶ Undo|↶ Quitar
+Touche la carte pour poser tes arrêts.|Tap the map to place your stops.|Toca el mapa para poner paradas.
+Lignes|Lines|Líneas
+Rechercher une ligne|Search a line|Buscar una línea
+Tous|All|Todas
+Problèmes|Problems|Problemas
++ Nouvelle ligne de bus|+ New bus line|+ Nueva línea de bus
+⇅ Nom|⇅ Name|⇅ Nombre
+⇅ Gains|⇅ Earnings|⇅ Ingresos
+‹ Retour|‹ Back|‹ Volver
+Voir|View|Ver
 Tracé|Route|Trazado
 Supprimer|Delete|Eliminar
 Fermer|Close|Cerrar
@@ -374,7 +407,7 @@ function tr(t){
 let gl=null,en3d=false;
 const marques3d=new Map(),fc=f=>({type:'FeatureCollection',features:f}),lnglat=p=>[p[1],p[0]];
 function ouvrir3d(){
-  if(en3d||edition)return;
+  if(en3d)return;
   if(vue()==='sat')return message('3D indisponible en satellite.',2000);
   en3d=true;$('gl').hidden=false;$('b3d').textContent='2D';
   if(!window.maplibregl){
@@ -386,17 +419,18 @@ function ouvrir3d(){
 }
 function creer3d(){
   const c=map.getCenter();
-  gl=new maplibregl.Map({container:'gl',style:'https://tiles.openfreemap.org/styles/liberty',center:[c.lng,c.lat],zoom:map.getZoom()-1,minZoom:14.2,maxZoom:17,maxPitch:65});
+  gl=new maplibregl.Map({container:'gl',style:'https://tiles.openfreemap.org/styles/liberty',center:[c.lng,c.lat],zoom:map.getZoom()-1,minZoom:13,maxZoom:17,maxPitch:65});
   gl.on('load',()=>{
     // carte allégée : pas de petits bâtiments ni de points d'intérêt
     for(const x of gl.getStyle().layers){
       const src=x['source-layer'];
-      if(x.type==='fill-extrusion')gl.setFilter(x.id,['>=',['get','render_height'],11]);
+      if(x.type==='fill-extrusion'){gl.setFilter(x.id,['>=',['get','render_height'],11]);gl.setLayerZoomRange(x.id,13,24)}
       else if(src==='building'||src==='poi')gl.setLayoutProperty(x.id,'visibility','none');
     }
     for(const id of ['reseau'])gl.addSource(id,{type:'geojson',data:fc([])});
     gl.addLayer({id:'halo',type:'line',source:'reseau',paint:{'line-color':'#fff','line-width':9}});
     gl.addLayer({id:'traces',type:'line',source:'reseau',paint:{'line-color':['get','c'],'line-width':5}});
+    gl.on('click',e=>poser([e.lngLat.lat,e.lngLat.lng]));
     dessiner3d();gl.easeTo({pitch:55});
   });
   // revenir à plat avec deux doigts ramène à la 2D
@@ -417,7 +451,7 @@ function dessiner3d(){
     let m=arrets3d.get(k);
     if(!m){
       const e=el('div',{className:'stop',innerHTML:HTML_ARRET});
-      e.onclick=ev=>{ev.stopPropagation();fiche={l,i};onglet='Arret';panneau();actualiser()};
+      e.onclick=ev=>{if(edition)return;ev.stopPropagation();fiche={l,i};onglet='Arret';panneau();actualiser()};
       m=new maplibregl.Marker({element:e,anchor:'bottom'}).setLngLat(lnglat(a)).addTo(gl);arrets3d.set(k,m);
     }
     habiller(m.getElement(),l,i);
@@ -492,7 +526,7 @@ function actualiser(){
     else if(!vus.has(k)){vus.add(k);fins.set(k,Date.now()+10000)}
     const e=x.o.getElement();if(e)habiller(e,x.l,x.i);
   }
-  details();
+  details();majLignes();
   const p=problemes(),sig=JSON.stringify(p.map(l=>[l.id,l.pb]));
   if(sig!==dernier){dernier=sig;if(onglet==='Alertes'){const y=$('feuille').scrollTop;panneau();$('feuille').scrollTop=y}}
   const e=$('badge');if(e){e.textContent=p.length;e.hidden=!p.length}
@@ -520,37 +554,27 @@ function placer(){
 
 function panneau(){
   const f=$('feuille'),nav=$('onglets');f.innerHTML=nav.innerHTML='';
+  $('bas').classList.toggle('page',onglet==='Lignes'&&!edition);
   if(edition){
-    el('p',{textContent:`${edition.nom} : touche la carte pour poser les arrêts (${edition.arrets.length} posés).`},f);
-    const r=el('div',{className:'rang'},f);
-    bouton('Retirer le dernier',r,()=>{if(occupe)return;edition.arrets.pop();edition.att.pop();edition.seg.length=Math.max(0,edition.arrets.length-1);maj()});
-    bouton('Terminer la ligne',r,()=>{
+    const t=el('div',{className:'titre'},f);
+    el('span',{className:'ligne',textContent:edition.nom},t).style.background=edition.couleur;
+    el('b',{textContent:`${edition.arrets.length} arrêt(s)`},t);
+    el('p',{textContent:'Touche la carte pour poser tes arrêts.'},f);
+    const r=el('div',{className:'actions'},f);
+    bouton('↶ Retirer',r,()=>{if(occupe)return;edition.arrets.pop();edition.att.pop();edition.seg.length=Math.max(0,edition.arrets.length-1);maj()});
+    bouton('Annuler',r,()=>{
+      if(occupe)return;
+      const [arrets,seg,att]=JSON.parse(copie);
+      if(arrets.length)Object.assign(edition,{arrets,seg,att});else supprimer(edition);
+      edition=null;map.doubleClickZoom.enable();maj()},'rouge');
+    bouton('Terminer',r,()=>{
       if(occupe)return;
       if(edition.arrets.length<2)supprimer(edition);
       edition=null;onglet='Lignes';map.doubleClickZoom.enable();maj()},'or');
     return;
   }
   for(const nom in ICONES){const b=bouton('',nav,()=>{onglet=onglet===nom?null:nom;maj()},onglet===nom?'or':'');b.innerHTML=ICONES[nom];if(nom==='Alertes')el('span',{id:'badge',hidden:true},b);b.ariaLabel=nom}
-  if(onglet==='Lignes'){
-    for(const l of S.lignes){
-      const c=el('div',{className:'carte'},f);c.style.borderColor=l.couleur;
-      el('input',{className:'large',value:l.nom,maxLength:40,onchange:e=>{l.nom=e.target.value.trim()||l.nom;sauver()}},c);
-      if(sansBus(l))el('div',{className:'vide',textContent:'⚠︎ Aucun bus sur la ligne'},c);
-      const h=el('div',{className:'rang'},c);
-      for(const [cle,texte] of [['debut','De'],['fin','à']]){
-        el('span',{textContent:texte},h);
-        el('input',{type:'time',value:l[cle],onchange:e=>{l[cle]=e.target.value||l[cle];sauver()}},h);
-      }
-      const r=el('div',{className:'rang'},c);
-      el('span',{textContent:`${S.flotte.filter(b=>b.ligne===l.id).length} bus`},r);
-      bouton('Voir',r,()=>{onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]})});
-      bouton('Tracé',r,()=>editer(l));
-      bouton('Supprimer',r,()=>{if(confirm(tr(`Supprimer ${l.nom} ? Ses bus rentrent au dépôt.`))){supprimer(l);maj()}});
-    }
-    bouton('Créer une ligne de bus',f,()=>{
-      const id=S.suivant++,l={id,nom:'Ligne '+(S.lignes.length+1),couleur:COULEURS[S.lignes.length%6],debut:'06:00',fin:'22:00',arrets:[],att:[],seg:[]};
-      S.lignes.push(l);editer(l)},'or large');
-  }
+  if(onglet==='Lignes')pageLignes(f);
   if(onglet==='Boutique'){
     el('p',{textContent:`Dépôt : ${S.flotte.length} / 25 places`},f);
     Object.entries(MODELES).forEach(([type,m],i)=>{
@@ -617,17 +641,75 @@ function panneau(){
       }
       el('small',{textContent:'Solution : ajoute un bus ou choisis un véhicule plus grand.'},c);
       bouton('Voir la ligne',c,()=>{
-        const touches=Object.keys(l.pb).map(Number);l.pb={};onglet=null;maj();map.fitBounds(l.arrets,{padding:[60,60]});
+        const touches=Object.keys(l.pb).map(Number);l.pb={};onglet=null;maj();voir(l);
         for(const i of touches)fins.set(l.id+':'+i,Date.now()+10000);
       },'or large');
     }
+  }
+}
+let choix=null,filtre=false,tri=false;
+function voir(l){
+  if(!en3d)return map.fitBounds(l.arrets,{padding:[60,60]});
+  const b=new maplibregl.LngLatBounds();l.arrets.forEach(a=>b.extend(lnglat(a)));gl.fitBounds(b,{padding:60,pitch:55});
+}
+function pageLignes(f){
+  const nb=l=>S.flotte.filter(b=>b.ligne===l.id).length,haut=el('div',{className:'titre'},f);
+  el('b',{className:'grand',textContent:'Lignes'},haut);
+  bouton('✕',haut,()=>{onglet=null;choix=null;maj()},'rond');
+  const l=S.lignes.find(x=>x.id===choix);
+  if(l){
+    bouton('‹ Retour',f,()=>{choix=null;maj()});
+    el('input',{className:'champ',value:l.nom,maxLength:40,onchange:e=>{l.nom=e.target.value.trim()||l.nom;sauver()}},f);
+    const h=el('div',{className:'rang'},f);
+    for(const [cle,texte] of [['debut','De'],['fin','à']]){
+      el('span',{textContent:texte},h);
+      el('input',{type:'time',value:l[cle],onchange:e=>{l[cle]=e.target.value||l[cle];sauver()}},h);
+    }
+    el('p',{textContent:`${nb(l)} bus`},f);
+    const r=el('div',{className:'actions'},f);
+    bouton('Voir',r,()=>{onglet=null;choix=null;maj();voir(l)},'or');
+    bouton('Tracé',r,()=>{choix=null;editer(l)});
+    bouton('Supprimer',r,()=>{if(confirm(tr(`Supprimer ${l.nom} ? Ses bus rentrent au dépôt.`))){supprimer(l);choix=null;maj()}},'rouge');
+    return;
+  }
+  el('input',{className:'champ',placeholder:tr('Rechercher une ligne'),oninput:e=>{const q=e.target.value.toLowerCase();for(const c of f.querySelectorAll('.lc'))c.hidden=!c.dataset.nom.includes(q)}},f);
+  const puces=el('div',{className:'rang'},f);
+  bouton(`${tr('Tous')} ${S.lignes.length}`,puces,()=>{filtre=false;maj()},filtre?'':'actif');
+  bouton(`${tr('Problèmes')} ${problemes().length}`,puces,()=>{filtre=true;maj()},filtre?'orange actif':'orange');
+  bouton(tri?'⇅ Gains':'⇅ Nom',puces,()=>{tri=!tri;maj()},'droite');
+  const zone=el('div',{className:'liste'},f);
+  for(const x of S.lignes.filter(x=>!filtre||mauvaise(x)).sort((a,b)=>tri?(b.rj||0)-(a.rj||0):a.nom.localeCompare(b.nom,'fr',{numeric:true}))){
+    const c=el('div',{className:'lc',onclick:()=>{choix=x.id;maj()}},zone);
+    c.dataset.id=x.id;c.dataset.nom=x.nom.toLowerCase();
+    const h=el('div',{className:'titre'},c),g=el('span',{},h);
+    el('span',{className:'ligne',textContent:x.nom},g).style.background=x.couleur;
+    el('span',{className:'tete'},g);el('span',{className:'gain'},h);
+    const m=el('div',{className:'meta'},c);
+    el('span',{innerHTML:svg('<rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14M8 18v3M16 18v3"/>')},m);
+    el('b',{textContent:nb(x)},m);el('span',{textContent:`${x.debut} - ${x.fin}`},m);
+    el('div',{className:'souci'},c);
+  }
+  bouton('+ Nouvelle ligne de bus',f,()=>{
+    const id=S.suivant++,n={id,nom:'Ligne '+(S.lignes.length+1),couleur:COULEURS[S.lignes.length%6],debut:'06:00',fin:'22:00',arrets:[],att:[],seg:[]};
+    S.lignes.push(n);editer(n)},'bleu');
+  majLignes();
+}
+function majLignes(){
+  for(const c of document.querySelectorAll('.lc')){
+    const l=S.lignes.find(x=>x.id===+c.dataset.id);if(!l)continue;
+    const pb=mauvaise(l),vide=sansBus(l);
+    c.querySelector('.gain').textContent='+'+euros(l.rj||0);
+    c.querySelector('.tete').textContent=pb||vide?'☹︎':'☺︎';
+    c.querySelector('.souci').textContent=tr(pb?'Bus trop pleins':vide?'Aucun bus sur la ligne':'');
+    c.classList.toggle('ko',pb||vide);
   }
 }
 function supprimer(l){
   for(const b of S.flotte)if(b.ligne===l.id){b.ligne=null;b.n=0}
   S.lignes=S.lignes.filter(x=>x!==l);
 }
-function editer(l){fermer3d();edition=l;l.pb={};map.closePopup();map.doubleClickZoom.disable();maj()}
+let copie='';
+function editer(l){copie=JSON.stringify([l.arrets,l.seg,l.att]);edition=l;l.pb={};map.closePopup();map.doubleClickZoom.disable();maj()}
 function enHeures(l){
   const m=Math.floor(S.temps/60)%1440,a=minutes(l.debut),b=minutes(l.fin);
   return a<=b?m>=a&&m<b:m>=a||m<b;
@@ -659,7 +741,7 @@ function habiller(e,l,i){
 // Sans bus, les voyageurs quittent l'arrêt petit à petit
 function declin(){
   for(const l of S.lignes)if(enHeures(l)&&sansBus(l)){
-    l.att=l.att.map(n=>Math.max(0,Math.floor(n)-Math.max(1,Math.ceil(n*.12))));l.pb={};
+    l.att=l.att.map(n=>Math.max(0,Math.floor(n)-Math.max(1,Math.floor(n*.03))));l.pb={};
   }
 }
 function nuit(){
@@ -681,9 +763,9 @@ function stats(){
 function maj(){analyser();sauver();traces.clear();tracer();panneau();actualiser();horloge();stats();placer()}
 $('vitesse').onclick=()=>{S.vit=S.vit%3+1;sauver();horloge()};
 $('pause').onclick=()=>{S.pause=!S.pause;sauver();horloge()};
-map.on('click',async e=>{
+map.on('click',e=>poser([e.latlng.lat,e.latlng.lng]));
+async function poser(p){
   const l=edition;if(!l||occupe)return;
-  const p=[e.latlng.lat,e.latlng.lng];
   if(!l.arrets.length){
     occupe=true;message('Recherche de la route…');
     try{const g=await route(p,[p[0]+.001,p[1]+.001]);l.arrets.push(g[0]);l.att.push(0);message('')}
@@ -697,7 +779,7 @@ map.on('click',async e=>{
     l.seg.push(g);l.arrets.push(g.at(-1));l.att.push(0);message('');
   }catch(x){message('Pas de route trouvée ici, réessaie.',3000)}
   occupe=false;maj();
-});
+}
 let avant=performance.now(),vu=0,sauve=0;
 function boucle(t){
   requestAnimationFrame(boucle); // en premier : une erreur ne fige plus la simulation
