@@ -94,6 +94,8 @@ i.flux{animation:flux 2.5s ease-out forwards}
 .stop .h{box-shadow:0 0 0 1.5px #fff}
 .stop .nom{top:43px;max-width:100px;padding:0 4px;font-size:9px}
 .stop .ex{top:6px;right:-3px;min-width:15px;font:800 11px/15px sans-serif}
+.stop svg{z-index:0}
+.stop .h,.stop .ex{z-index:1}
 </style>
 </head>
 <body>
@@ -106,6 +108,21 @@ i.flux{animation:flux 2.5s ease-out forwards}
 <div id="version"></div>
 <div id="bas" class="verre"><div id="feuille"></div></div>
 <nav id="onglets"></nav>
+<script>
+// Script à part : la mise à jour marche même si le jeu a un bug
+const VERSION='17',NOM='V7.1.1';
+document.getElementById('version').textContent=NOM;
+addEventListener('error',e=>{const m=document.getElementById('msg');m.textContent='Erreur : '+e.message;m.hidden=false});
+async function majAuto(){
+  try{
+    const t=await (await fetch(location.href,{cache:'reload'})).text();
+    const v=(t.match(/const VERSION='(\d+)'/)||[])[1];
+    if(v&&v!==VERSION&&sessionStorage.getItem('maj')!==v){sessionStorage.setItem('maj',v);try{sauver()}catch(e){}location.reload()}
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{let trace=false;try{trace=!!edition}catch(e){}if(!document.hidden&&!trace)majAuto()});
+majAuto();
+</script>
 <script>
 const CLE='transport-grenoble-v1',TARIF=5,VIT=20/3.6,
 MODELES={midi:{nom:'Minibus',prix:30000,places:33,long:70},std:{nom:'Bus',prix:50000,places:55,long:100},car:{nom:'Car',prix:70000,places:80,long:112},art:{nom:'Bus articulé',prix:90000,places:100,long:140}},
@@ -407,6 +424,14 @@ function dessiner3d(){
   });
   for(const [k,m] of arrets3d)if(!garde.has(k)){m.remove();arrets3d.delete(k)}
 }
+function montrer(marque,b){
+  const x=b.flux,[g,d]=marque?.querySelectorAll('i')||[];
+  if(!d||!x||marque.vu===x.quand||Date.now()-x.quand>2500)return;
+  marque.vu=x.quand;
+  g.innerHTML=(x.monte?`▲ ${x.monte}`:'')+(x.descend?`<em>▼ ${x.descend}</em>`:'');
+  d.textContent=x.monte?`+${x.gain.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})} €`:'';
+  for(const e of [g,d]){e.className='';void e.offsetWidth;e.className='flux'}
+}
 function placer3d(){
   if(!gl)return;
   for(const b of S.flotte){
@@ -675,6 +700,7 @@ map.on('click',async e=>{
 });
 let avant=performance.now(),vu=0,sauve=0;
 function boucle(t){
+  requestAnimationFrame(boucle); // en premier : une erreur ne fige plus la simulation
   const reel=Math.min(1,Math.max(0,t-avant)/1000),n=nuit();avant=t;
   const dt=S.pause?0:n?Math.min(reel*14400,n):reel*10*S.vit;
   if(n)horloge();
@@ -682,23 +708,10 @@ function boucle(t){
   placer();
   if(t-vu>250){vu=t;horloge();declin();actualiser();dessiner3d()}
   if(t-sauve>15000){sauve=t;sauver()}
-  requestAnimationFrame(boucle);
 }
 requestAnimationFrame(boucle);
 document.addEventListener('visibilitychange',sauver);
 fond();maj();completer();
-// Mise à jour automatique : augmenter VERSION à chaque envoi, NOM est affiché
-const VERSION='16',NOM='V7.1';
-$('version').textContent=NOM;
-async function majAuto(){
-  try{
-    const t=await (await fetch(location.href,{cache:'reload'})).text();
-    const v=(t.match(/const VERSION='(\d+)'/)||[])[1];
-    if(v&&v!==VERSION&&sessionStorage.getItem('maj')!==v){sessionStorage.setItem('maj',v);sauver();location.reload()}
-  }catch(e){}
-}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!edition)majAuto()});
-majAuto();
 </script>
 </body>
 </html>
